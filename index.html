@@ -1,0 +1,281 @@
+
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Deriv Volatility Scanner</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b1220;color:#edf2ff;font-family:Arial,sans-serif;padding:16px}
+header{margin-bottom:18px}
+h1{font-size:23px;color:#55d6a2;margin-bottom:5px}
+.sub{color:#9baac2;font-size:13px}
+.status{padding:12px;background:#17243a;border-radius:10px;margin:15px 0}
+.green{color:#55d6a2}
+.cards{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:16px}
+.card{background:#17243a;padding:13px;border-radius:12px}
+.card strong{display:block;font-size:22px;margin-top:7px}
+.small{font-size:12px;color:#9baac2}
+button{background:#19a879;color:white;border:0;padding:12px 18px;border-radius:8px;font-weight:bold}
+button:disabled{opacity:.5}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th,td{padding:11px 6px;text-align:left;border-bottom:1px solid #26344b}
+th{color:#9baac2}
+.digit{font-size:19px;color:#55d6a2;font-weight:bold}
+.panel{background:#17243a;padding:12px;border-radius:12px;margin:12px 0;overflow-x:auto}
+.warning{font-size:12px;color:#f4c879;line-height:1.5}
+</style>
+</head>
+<body>
+
+<header>
+<h1>DERIV VOLATILITY SCANNER</h1>
+<div class="sub">Live market analysis • Matches • Differs</div>
+</header>
+
+<div class="status">
+Connection: <strong id="connection">Connecting...</strong><br>
+<span class="small" id="updated">Waiting for market data...</span>
+</div>
+
+<div class="cards">
+<div class="card">
+<span class="small">Markets discovered</span>
+<strong id="markets">0</strong>
+</div>
+<div class="card">
+<span class="small">Predictions tested</span>
+<strong id="tested">0</strong>
+</div>
+<div class="card">
+<span class="small">Correct predictions</span>
+<strong id="correct">0</strong>
+</div>
+<div class="card">
+<span class="small">Observed hit rate</span>
+<strong id="accuracy">--</strong>
+</div>
+</div>
+
+<button id="connect" onclick="connect()">CONNECT SCANNER</button>
+
+<div class="panel">
+<h3>Live predictions</h3>
+<div style="overflow-x:auto">
+<table>
+<thead>
+<tr>
+<th>INDEX</th>
+<th>NEXT DIGIT</th>
+<th>MATCH</th>
+<th>DIFFERS</th>
+<th>SAMPLE</th>
+<th>HIT RATE</th>
+</tr>
+</thead>
+<tbody id="results">
+<tr><td colspan="6">Waiting for live ticks...</td></tr>
+</tbody>
+</table>
+</div>
+</div>
+
+<div class="panel">
+<h3>How predictions work</h3>
+<p class="small">
+The scanner counts the last 100 observed digits for each index.
+It selects the most frequent digit as a simple statistical baseline.
+It then tests that prediction against the next actual tick.
+</p>
+<p class="warning">
+Historical frequency is not a guaranteed prediction or a calibrated
+probability of the next digit. A 20% historical frequency does not
+mean a 20% chance that the next tick will match.
+</p>
+</div>
+
+<script>
+const ENDPOINT =
+"wss://api.derivws.com/trading/v1/options/ws/public";
+
+let ws = null;
+let markets = {};
+let tested = 0;
+let correct = 0;
+
+function connect(){
+  if(ws && ws.readyState === WebSocket.OPEN) return;
+
+  document.getElementById("connect").disabled = true;
+  document.getElementById("connection").textContent = "Connecting...";
+
+  ws = new WebSocket(ENDPOINT);
+
+  ws.onopen = () => {
+    document.getElementById("connection").textContent = "Connected";
+    document.getElementById("connection").className = "green";
+
+    ws.send(JSON.stringify({
+      active_symbols:"brief",
+      product_type:"basic",
+      req_id:1
+    }));
+  };
+
+  ws.onmessage = event => {
+    const data = JSON.parse(event.data);
+
+    if(data.error){
+      document.getElementById("connection").textContent =
+        data.error.message;
+      return;
+    }
+
+    if(data.msg_type === "active_symbols"){
+      const symbols = data.active_symbols.filter(item =>
+        (item.display_name || "").toLowerCase()
+          .includes("volatility")
+      );
+
+      document.getElementById("markets").textContent =
+        symbols.length;
+
+      if(!symbols.length){
+        document.getElementById("connection").textContent =
+          "No volatility symbols returned";
+        return;
+      }
+
+      symbols.forEach(item => {
+        if(markets[item.symbol]) return;
+
+        markets[item.symbol] = {
+          name:item.display_name,
+          digits:[],
+          prediction:null,
+          tested:0,
+          correct:0
+        };
+
+        ws.send(JSON.stringify({
+          ticks:item.symbol,
+          subscribe:1
+        }));
+      });
+
+      render();
+    }
+
+    if(data.msg_type === "tick"){
+      processTick(data.tick);
+    }
+  };
+
+  ws.onerror = () => {
+    document.getElementById("connection").textContent =
+      "Connection error";
+  };
+
+  ws.onclose = () => {
+    document.getElementById("connection").textContent =
+      "Disconnected";
+    document.getElementById("connect").disabled = false;
+  };
+}
+
+function getLastDigit(tick){
+  const decimals = Number(tick.pip_size ?? 2);
+  const price = Number(tick.quote).toFixed(decimals);
+  return Number(price.slice(-1));
+}
+
+function processTick(tick){
+  const market = markets[tick.symbol];
+  if(!market) return;
+
+  const digit = getLastDigit(tick);
+
+  // Test the previous prediction against the new tick.
+  if(market.prediction !== null){
+    market.tested++;
+    tested++;
+
+    if(digit === market.prediction){
+      market.correct++;
+      correct++;
+    }
+  }
+
+  market.digits.push(digit);
+
+  if(market.digits.length > 100){
+    market.digits.shift();
+  }
+
+  // Calculate a frequency-based baseline after 30 ticks.
+  if(market.digits.length >= 30){
+    const counts = Array(10).fill(0);
+
+    market.digits.forEach(d => counts[d]++);
+
+    let best = 0;
+    for(let i=1;i<10;i++){
+      if(counts[i] > counts[best]) best = i;
+    }
+
+    market.prediction = best;
+    market.frequency =
+      counts[best] / market.digits.length * 100;
+  }
+
+  document.getElementById("tested").textContent = tested;
+  document.getElementById("correct").textContent = correct;
+
+  document.getElementById("accuracy").textContent =
+    tested ? (correct/tested*100).toFixed(1)+"%" : "--";
+
+  document.getElementById("updated").textContent =
+    "Last tick: "+new Date().toLocaleTimeString();
+
+  render();
+}
+
+function render(){
+  const tbody = document.getElementById("results");
+
+  const rows = Object.values(markets);
+
+  if(!rows.length) return;
+
+  tbody.innerHTML = rows.map(m => {
+    if(m.prediction === null){
+      return `<tr>
+        <td>${m.name}</td>
+        <td>Collecting...</td>
+        <td>--</td><td>--</td>
+        <td>${m.digits.length}/30</td>
+        <td>--</td>
+      </tr>`;
+    }
+
+    const match = m.frequency.toFixed(1);
+    const differs = (100-m.frequency).toFixed(1);
+    const accuracy = m.tested ?
+      (m.correct/m.tested*100).toFixed(1)+"%" : "--";
+
+    return `<tr>
+      <td>${m.name}</td>
+      <td class="digit">${m.prediction}</td>
+      <td>${match}%</td>
+      <td>${differs}%</td>
+      <td>${m.digits.length}</td>
+      <td>${accuracy}</td>
+    </tr>`;
+  }).join("");
+}
+
+connect();
+</script>
+</body>
+</html>
