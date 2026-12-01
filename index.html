@@ -25,7 +25,7 @@ select{width:100%;padding:13px 12px;border:1px solid var(--line);border-radius:1
 .pip{width:8px;height:8px;border-radius:50%;background:#c8d3d0}
 .result{font-size:12px;color:var(--muted);min-height:34px;margin:7px 0 10px}
 .signal{font-weight:800;color:var(--green)}
-button{border:0;border-radius:10px;background:#dff5ee;color:#14785f;padding:11px 12px;font:700 12px inherit;font-weight:800;cursor:pointer;width:100%}
+button{border:0;border-radius:10px;background:#dff5ee;color:#14785f;padding:11px 12px;font:inherit;font-size:12px;font-weight:800;cursor:pointer;width:100%}
 button:disabled{opacity:.45;cursor:not-allowed}
 button.primary{background:var(--green);color:white}
 button.stop{background:#fff0f0;color:#b84953}
@@ -116,7 +116,7 @@ footer b{color:var(--green)}
 
 <script>
 "use strict";
-const ENDPOINT="wss://api.derivws.com/trading/v1/options/ws/public";
+const ENDPOINT="wss://ws.derivws.com/websockets/v3?app_id=1089";
 const $=id=>document.getElementById(id);
 let socket=null,markets=[],activeSymbol=null,subscriptionId=null,digits=[],tickCount=0,reqTimer=null;
 const MIN_SAMPLE=50,WINDOW=100;
@@ -196,27 +196,35 @@ function setCard(k,msg,signal,ready){
 }
 function scan(k){
  if(!activeSymbol){$("connectionInfo").textContent="Choose a market and connect first.";return}
- if(digits.length<MIN_SAMPLE){setCard(k,"Need at least "+MIN_SAMPLE+" ticks. Current: "+digits.length,"COLLECTING",false);return}
- const c=counts(),n=digits.length;
- let msg="",sig="";
- if(k==="matches"||k==="differs"){
-  const ranked=c.map((v,d)=>({d,v})).sort((a,b)=>b.v-a.v||a.d-b.d);
-  const best=ranked[0],chance=pct(best.v,n);
-  msg="Most frequent digit: <b>"+best.d+"</b> · observed "+chance.toFixed(1)+"% ("+best.v+"/"+n+")";
-  sig=k==="matches"?"Candidate digit "+best.d:"Differs barrier digit "+best.d;
-  if(k==="differs")msg+="<br>Differs wins on any digit except "+best.d+".";
-  else msg+="<br>Matches requires the next last digit to equal "+best.d+".";
-  if(chance<15)sig+=" · weak frequency";
- }else if(k==="even"||k==="odd"){
-  const ev=c[0]+c[2]+c[4]+c[6]+c[8],od=n-ev,hit=k==="even"?ev:od,other=k==="even"?od:ev;
-  msg=(k==="even"?"Even":"Odd")+" observed: <b>"+pct(hit,n).toFixed(1)+"%</b> ("+hit+"/"+n+")";
-  sig=hit>other?"More frequent in sample":"Less frequent in sample";
- }else{
-  const over=c.slice(5).reduce((a,b)=>a+b,0),under=c.slice(0,5).reduce((a,b)=>a+b,0),hit=k==="over"?over:under;
-  msg=(k==="over"?"Over 4 (5–9)":"Under 5 (0–4)")+" observed: <b>"+pct(hit,n).toFixed(1)+"%</b> ("+hit+"/"+n+")";
-  sig=hit>(n-hit)?"More frequent in sample":"Less frequent in sample";
+ if(digits.length<MIN_SAMPLE){
+  setCard(k,"Collecting live ticks: "+digits.length+"/"+MIN_SAMPLE+". Keep the market connected, then tap Scan again.","WAITING FOR DATA",false);return
  }
- setCard(k,msg,sig,true);
+ const c=counts(),n=digits.length;
+ const ranked=c.map((v,d)=>({d,v,rate:pct(v,n)})).sort((a,b)=>b.v-a.v||a.d-b.d);
+ const top=ranked[0],second=ranked[1];
+ let heading="",details="",verdict="";
+ if(k==="matches"){
+  heading="MATCHES · DIGIT FREQUENCY";
+  details="Most frequent digit: <b>"+top.d+"</b> — "+top.v+" of "+n+" ticks ("+top.rate.toFixed(1)+"%).<br>Next: digit "+second.d+" at "+second.rate.toFixed(1)+"%.";
+  verdict=top.rate>=15?"TOP HISTORICAL DIGIT: "+top.d:"NO CLEAR MATCH EDGE";
+ }else if(k==="differs"){
+  const rare=ranked[ranked.length-1];
+  heading="DIFFERS · LOWEST-FREQUENCY DIGIT";
+  details="Least frequent digit: <b>"+rare.d+"</b> — "+rare.v+" of "+n+" ticks ("+rare.rate.toFixed(1)+"%).<br>Differs on "+rare.d+" would have avoided that digit in "+(100-rare.rate).toFixed(1)+"% of this sample.";
+  verdict=rare.rate<=7?"LOWEST-SAMPLE DIGIT: "+rare.d:"NO STRONG DIFFERS EDGE";
+ }else if(k==="even"||k==="odd"){
+  const ev=c[0]+c[2]+c[4]+c[6]+c[8],od=n-ev,hit=k==="even"?ev:od,rate=pct(hit,n);
+  heading=k.toUpperCase()+" · PARITY FREQUENCY";
+  details=(k==="even"?"Even digits (0,2,4,6,8)":"Odd digits (1,3,5,7,9)")+": <b>"+hit+"/"+n+"</b> ("+rate.toFixed(1)+"%).<br>Opposite parity: "+(n-hit)+"/"+n+" ("+pct(n-hit,n).toFixed(1)+"%).";
+  verdict=rate>=55?"MORE FREQUENT IN SAMPLE":rate<=45?"LESS FREQUENT IN SAMPLE":"NO PARITY BIAS IN SAMPLE";
+ }else{
+  const over=c.slice(5).reduce((a,b)=>a+b,0),under=n-over,hit=k==="over"?over:under,rate=pct(hit,n);
+  heading=(k==="over"?"OVER 4":"UNDER 5")+" · RANGE FREQUENCY";
+  details=(k==="over"?"Digits 5–9":"Digits 0–4")+": <b>"+hit+"/"+n+"</b> ("+rate.toFixed(1)+"%).<br>Opposite range: "+(n-hit)+"/"+n+" ("+pct(n-hit,n).toFixed(1)+"%).";
+  verdict=rate>=55?"MORE FREQUENT IN SAMPLE":rate<=45?"LESS FREQUENT IN SAMPLE":"NO RANGE BIAS IN SAMPLE";
+ }
+ const quality=n>=100?"SAMPLE OBSERVATION · NOT A PREDICTION":"SMALL SAMPLE";
+ setCard(k,"<b>"+heading+"</b><br>"+details+"<br><small>Sample: "+n+" recent ticks · expected average "+(n/10).toFixed(1)+" per digit</small>",verdict+" · "+quality,true);
 }
 document.querySelectorAll("[data-scan]").forEach(b=>b.addEventListener("click",()=>scan(b.dataset.scan)));
 $("connect").addEventListener("click",connect);$("stop").addEventListener("click",stop);
