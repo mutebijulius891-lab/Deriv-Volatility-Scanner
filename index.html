@@ -123,7 +123,10 @@ const MIN_SAMPLE=50,WINDOW=100;
 function status(s,connected=false){$("status").textContent=s;$("dot").classList.toggle("on",connected)}
 function send(data){if(!socket||socket.readyState!==WebSocket.OPEN)return false;socket.send(JSON.stringify(data));return true}
 function connect(){
- if(socket&&socket.readyState===WebSocket.OPEN){requestMarkets();return}
+ if(socket&&socket.readyState===WebSocket.OPEN){
+  if(markets.length){startFeed()}else{requestMarkets()}
+  return
+ }
  if(socket&&socket.readyState===WebSocket.CONNECTING)return;
  $("connect").disabled=true;status("Connecting…");
  try{socket=new WebSocket(ENDPOINT)}catch(e){status("Connection failed");$("connect").disabled=false;return}
@@ -155,7 +158,8 @@ function handleMarkets(msg){
  if(!markets.length){sel.innerHTML="<option>No Volatility markets found</option>";status("No matching markets");$("connect").disabled=false;return}
  for(const m of markets){const s=m.underlying_symbol||m.symbol;if(!s)continue;const o=document.createElement("option");o.value=s;o.textContent=(m.underlying_symbol_name||m.display_name||s);sel.appendChild(o)}
  sel.disabled=false;$("connect").disabled=false;status("Connected · "+sel.options.length+" markets",true);
- $("connectionInfo").textContent="Choose a market, wait for live ticks, then tap a Scan card.";
+ $("connectionInfo").textContent="Market list loaded. Starting live tick feed…";
+ startFeed();
 }
 function startFeed(){
  const symbol=$("market").value;if(!symbol){$("connectionInfo").textContent="Select a market first.";return}
@@ -228,6 +232,6 @@ function scan(k){
 }
 document.querySelectorAll("[data-scan]").forEach(b=>b.addEventListener("click",()=>scan(b.dataset.scan)));
 $("connect").addEventListener("click",connect);$("stop").addEventListener("click",stop);
-$("market").addEventListener("change",()=>{if(activeSymbol)startFeed()});
+$("market").addEventListener("change",()=>{if(socket&&socket.readyState===WebSocket.OPEN)startFeed()});
 </script>
 </body></html>
