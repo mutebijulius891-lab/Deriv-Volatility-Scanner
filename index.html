@@ -1,4 +1,3 @@
-
 <!DOCTYPE html>
 <html lang="en">
 <head>
@@ -14,14 +13,14 @@ p{color:#aab8cc}
 button,select{padding:12px;border-radius:8px;border:0;font-size:15px}
 button{background:#55d6a2;color:#07111d;font-weight:bold;cursor:pointer}
 select{background:#263952;color:white;width:100%;margin:8px 0}
-button:disabled{opacity:.5}
+button:disabled{opacity:.5;cursor:not-allowed}
 .stats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
 .stat{background:#17243a;padding:13px;border-radius:10px}
 .stat small{color:#9eacc1}
 .stat strong{display:block;font-size:22px;margin-top:6px}
 .green{color:#55d6a2}
 .red{color:#ff7777}
-#status{overflow-wrap:anywhere}
+#status{overflow-wrap:anywhere;line-height:1.45;margin-bottom:10px}
 .signal{font-size:20px;font-weight:bold;color:#55d6a2}
 .note{font-size:12px;line-height:1.5;color:#9eacc1}
 </style>
@@ -38,7 +37,7 @@ button:disabled{opacity:.5}
 <div class="panel">
  <label for="market">Choose a Volatility Index</label>
  <select id="market" disabled>
-  <option>Connect first</option>
+  <option value="">Connect first</option>
  </select>
  <button id="scanBtn" onclick="scan()" disabled>SCAN SELECTED INDEX</button>
  <button onclick="stopScan()" style="background:#ff7777;margin-left:5px">STOP</button>
@@ -74,233 +73,342 @@ Differs measure the estimate against the next received tick.
 <script>
 "use strict";
 
-const ENDPOINT =
- "wss://api.derivws.com/trading/v1/options/ws/public";
+const ENDPOINT = "wss://api.derivws.com/trading/v1/options/ws/public";
 
 let socket = null;
 let markets = [];
 let activeSymbol = null;
+let activeSubscriptionId = null;
 let digits = [];
 let pendingPrediction = null;
 let matches = 0;
 let differs = 0;
 let tickCount = 0;
+let requestTimer = null;
 
 const $ = id => document.getElementById(id);
 
-function setStatus(message){
- $("status").textContent = message;
+function setStatus(message) {
+  $("status").textContent = message;
 }
 
-function connect(){
- if(socket && socket.readyState === WebSocket.OPEN){
-  setStatus("Already connected. Choose an index and press Scan.");
-  return;
- }
-
- $("connectBtn").disabled = true;
- setStatus("Connecting to Deriv public market data...");
-
- try{
-  socket = new WebSocket(ENDPOINT);
- }catch(error){
-  setStatus("Could not create connection: " + error.message);
-  $("connectBtn").disabled = false;
-  return;
- }
-
- socket.onopen = () => {
-  setStatus("Connected. Requesting available markets...");
-  socket.send(JSON.stringify({
-   active_symbols:"brief",
-   req_id:1
-  }));
- };
-
- socket.onmessage = event => {
-  let message;
-
-  try{
-   message = JSON.parse(event.data);
-  }catch(error){
-   setStatus("Received an unreadable response from Deriv.");
-   return;
+function sendRequest(payload) {
+  if (!socket || socket.readyState !== WebSocket.OPEN) {
+    setStatus("Not connected. Press Connect to Deriv.");
+    return false;
   }
+  socket.send(JSON.stringify(payload));
+  return true;
+}
 
-  if(message.error){
-   setStatus("Deriv error: " + message.error.message);
-   return;
-  }
-
-  if(message.msg_type === "active_symbols"){
-   markets = (message.active_symbols || []).filter(item =>
-    /volatility/i.test(
-     (item.display_name || "") + " " + (item.symbol || "")
-    )
-   );
-
-   const select = $("market");
-   select.innerHTML = "";
-
-   if(markets.length === 0){
-    select.innerHTML =
-     '<option value="">No Volatility indices returned</option>';
-    setStatus("Connected, but no Volatility indices were returned.");
+function connect() {
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    setStatus("Already connected. Choose an index and press Scan.");
+    requestMarkets();
     return;
-   }
-
-   markets.forEach(item => {
-    const option = document.createElement("option");
-    option.value = item.symbol;
-    option.textContent =
-     (item.display_name || item.symbol) + " (" + item.symbol + ")";
-    select.appendChild(option);
-   });
-
-   select.disabled = false;
-   $("scanBtn").disabled = false;
-   setStatus("Connected. Found " + markets.length +
-    " Volatility indices. Select one and press Scan.");
   }
 
-  if(message.msg_type === "tick"){
-   processTick(message.tick);
+  if (socket && socket.readyState === WebSocket.CONNECTING) {
+    setStatus("Connection is still being established...");
+    return;
   }
- };
 
- socket.onerror = () => {
-  setStatus("Connection error. Check your internet and try again.");
- };
-
- socket.onclose = () => {
-  setStatus("Connection closed. Press Connect to reconnect.");
-  $("connectBtn").disabled = false;
-  $("scanBtn").disabled = true;
+  $("connectBtn").disabled = true;
   $("market").disabled = true;
-  activeSymbol = null;
- };
-}
+  $("scanBtn").disabled = true;
+  setStatus("Connecting to Deriv public market data...");
 
-function scan(){
- if(!socket || socket.readyState !== WebSocket.OPEN){
-  setStatus("Connect to Deriv first.");
-  return;
- }
-
- const symbol = $("market").value;
- if(!symbol){
-  setStatus("Please select an index.");
-  return;
- }
-
- if(activeSymbol){
-  socket.send(JSON.stringify({
-   forget_all:"ticks"
-  }));
- }
-
- activeSymbol = symbol;
- digits = [];
- pendingPrediction = null;
- matches = 0;
- differs = 0;
- tickCount = 0;
-
- updateDisplay();
-
- $("result").textContent = "Collecting live ticks...";
- $("details").textContent =
-  "Gathering 30 ticks before calculating an estimate.";
- $("history").textContent = "Waiting for ticks...";
-
- setStatus("Scanning " + symbol + "...");
-
- socket.send(JSON.stringify({
-  ticks:symbol,
-  subscribe:1,
-  req_id:2
- }));
-}
-
-function stopScan(){
- if(socket && socket.readyState === WebSocket.OPEN){
-  socket.send(JSON.stringify({forget_all:"ticks"}));
- }
- activeSymbol = null;
- pendingPrediction = null;
- setStatus("Scan stopped. You can select another index.");
- $("result").textContent = "Scan stopped";
- $("details").textContent = "Press Scan to start again.";
-}
-
-function getLastDigit(quote){
- const clean = String(quote).replace(/[^0-9]/g,"");
- return Number(clean.slice(-1));
-}
-
-function calculatePrediction(){
- const counts = Array(10).fill(0);
- digits.forEach(digit => counts[digit]++);
-
- let bestDigit = 0;
- for(let i=1;i<10;i++){
-  if(counts[i] > counts[bestDigit]){
-   bestDigit = i;
+  try {
+    socket = new WebSocket(ENDPOINT);
+  } catch (error) {
+    setStatus("Could not create connection: " + error.message);
+    $("connectBtn").disabled = false;
+    return;
   }
- }
- return bestDigit;
+
+  socket.onopen = () => {
+    setStatus("Connected. Requesting available markets...");
+    requestMarkets();
+  };
+
+  socket.onmessage = event => {
+    let message;
+    try {
+      message = JSON.parse(event.data);
+    } catch (error) {
+      setStatus("Received an unreadable response from Deriv.");
+      return;
+    }
+
+    if (message.error) {
+      const description = message.error.message || "Unknown API error";
+      setStatus("Deriv API error: " + description);
+      if (message.req_id === 1) {
+        $("connectBtn").disabled = false;
+      }
+      return;
+    }
+
+    if (message.msg_type === "active_symbols") {
+      handleActiveSymbols(message);
+      return;
+    }
+
+    if (message.msg_type === "tick") {
+      processTick(message.tick);
+      return;
+    }
+
+    // Useful diagnostic for unexpected responses while debugging.
+    if (message.msg_type) {
+      console.debug("Deriv response:", message);
+    }
+  };
+
+  socket.onerror = () => {
+    setStatus("WebSocket connection error. Check your internet and try again.");
+    $("connectBtn").disabled = false;
+  };
+
+  socket.onclose = event => {
+    clearTimeout(requestTimer);
+    setStatus("Connection closed" + (event.reason ? ": " + event.reason : ".") +
+      " Press Connect to reconnect.");
+    $("connectBtn").disabled = false;
+    $("scanBtn").disabled = true;
+    $("market").disabled = true;
+    activeSymbol = null;
+    activeSubscriptionId = null;
+  };
 }
 
-function processTick(tick){
- if(!tick || tick.symbol !== activeSymbol) return;
+function requestMarkets() {
+  markets = [];
+  $("market").disabled = true;
+  $("scanBtn").disabled = true;
+  $("market").innerHTML = '<option value="">Loading Volatility indices...</option>';
 
- const digit = getLastDigit(tick.quote);
- tickCount++;
+  if (!sendRequest({ active_symbols: "brief", req_id: 1 })) return;
 
- if(pendingPrediction !== null){
-  if(digit === pendingPrediction){
-   matches++;
-  }else{
-   differs++;
+  clearTimeout(requestTimer);
+  requestTimer = setTimeout(() => {
+    if (markets.length === 0) {
+      setStatus("Deriv connected, but the market list did not arrive. Try reconnecting. Check the browser console for details.");
+      $("market").innerHTML = '<option value="">Market request timed out — retry Connect</option>';
+      $("connectBtn").disabled = false;
+    }
+  }, 12000);
+}
+
+function handleActiveSymbols(message) {
+  clearTimeout(requestTimer);
+
+  const allSymbols = Array.isArray(message.active_symbols)
+    ? message.active_symbols
+    : [];
+
+  // New API field names are underlying_symbol and underlying_symbol_name.
+  // Older field names are retained as fallbacks for compatibility.
+  markets = allSymbols.filter(item => {
+    const symbol = String(item.underlying_symbol || item.symbol || "");
+    const name = String(
+      item.underlying_symbol_name || item.display_name || ""
+    );
+    const searchable = (name + " " + symbol + " " +
+      String(item.submarket || "") + " " +
+      String(item.market || "")).toLowerCase();
+
+    return searchable.includes("volatility") ||
+      /^1hz(10|15|25|30|50|75|90|100|150|200|250|300|400|500)v$/i.test(symbol) ||
+      /^r_(10|25|50|75|100)$/i.test(symbol);
+  });
+
+  const select = $("market");
+  select.innerHTML = "";
+
+  if (markets.length === 0) {
+    select.innerHTML = '<option value="">No Volatility indices found</option>';
+    setStatus(
+      "Received " + allSymbols.length +
+      " active symbols, but none matched the Volatility filter. " +
+      "Open browser console and inspect the Deriv response."
+    );
+    console.warn("Deriv active_symbols response:", message);
+    $("connectBtn").disabled = false;
+    return;
   }
+
+  // Sort by display name to make the list easier to navigate.
+  markets.sort((a, b) => {
+    const aName = a.underlying_symbol_name || a.display_name || a.underlying_symbol || a.symbol || "";
+    const bName = b.underlying_symbol_name || b.display_name || b.underlying_symbol || b.symbol || "";
+    return aName.localeCompare(bName, undefined, { numeric: true });
+  });
+
+  markets.forEach(item => {
+    const symbol = item.underlying_symbol || item.symbol;
+    const name = item.underlying_symbol_name || item.display_name || symbol;
+    if (!symbol) return;
+
+    const option = document.createElement("option");
+    option.value = symbol;
+    option.textContent = name + " (" + symbol + ")";
+    select.appendChild(option);
+  });
+
+  select.disabled = false;
+  $("scanBtn").disabled = false;
+  $("connectBtn").disabled = false;
+  setStatus("Connected. Received " + allSymbols.length +
+    " active symbols and found " + select.options.length +
+    " Volatility indices. Select one and press Scan.");
+}
+
+function scan() {
+  if (!socket || socket.readyState !== WebSocket.OPEN) {
+    setStatus("Connect to Deriv first.");
+    return;
+  }
+
+  const symbol = $("market").value;
+  if (!symbol) {
+    setStatus("Please select an index.");
+    return;
+  }
+
+  // Cancel only the previous tick subscription, if Deriv supplied its ID.
+  if (activeSubscriptionId) {
+    sendRequest({ forget: activeSubscriptionId });
+  } else if (activeSymbol) {
+    sendRequest({ forget_all: "ticks" });
+  }
+
+  activeSymbol = symbol;
+  activeSubscriptionId = null;
+  digits = [];
   pendingPrediction = null;
- }
+  matches = 0;
+  differs = 0;
+  tickCount = 0;
+  updateDisplay();
 
- digits.push(digit);
- if(digits.length > 100) digits.shift();
-
- $("lastDigit").textContent = digit;
- $("ticks").textContent = tickCount;
-
- if(digits.length >= 30){
-  const estimate = calculatePrediction();
-  pendingPrediction = estimate;
-
-  $("prediction").textContent = estimate;
-  $("result").textContent = "Estimated next digit: " + estimate;
-  $("details").textContent =
-   "Based on the most frequent digit in the last " +
-   digits.length + " observations. This is not a guarantee.";
- }else{
+  $("lastDigit").textContent = "—";
   $("prediction").textContent = "—";
-  $("result").textContent = "Collecting sample...";
-  $("details").textContent =
-   digits.length + " of 30 ticks collected.";
- }
+  $("result").textContent = "Collecting live ticks...";
+  $("details").textContent = "Gathering 30 ticks before calculating an estimate.";
+  $("history").textContent = "Waiting for ticks...";
+  setStatus("Subscribing to " + symbol + "...");
 
- $("history").textContent = digits.slice(-30).join(" · ");
- updateDisplay();
+  sendRequest({
+    ticks: symbol,
+    subscribe: 1,
+    req_id: 2
+  });
 }
 
-function updateDisplay(){
- $("matches").textContent = matches;
- $("differs").textContent = differs;
+function stopScan() {
+  if (socket && socket.readyState === WebSocket.OPEN) {
+    if (activeSubscriptionId) {
+      sendRequest({ forget: activeSubscriptionId });
+    } else {
+      sendRequest({ forget_all: "ticks" });
+    }
+  }
 
- const tested = matches + differs;
- $("accuracy").textContent = tested
-  ? ((matches/tested)*100).toFixed(1) + "%"
-  : "—";
+  activeSymbol = null;
+  activeSubscriptionId = null;
+  pendingPrediction = null;
+  setStatus("Scan stopped. You can select another index.");
+  $("result").textContent = "Scan stopped";
+  $("details").textContent = "Press Scan to start again.";
+}
+
+function getLastDigit(quote, pipSize) {
+  // Use the market's pip_size to preserve the correct displayed decimal place.
+  const decimals = Number.isInteger(Number(pipSize))
+    ? Math.max(0, Math.min(10, Number(pipSize)))
+    : null;
+
+  let formatted;
+  if (decimals !== null) {
+    formatted = Number(quote).toFixed(decimals);
+  } else {
+    formatted = String(quote);
+  }
+
+  const decimalDigits = formatted.replace(/[^0-9]/g, "");
+  return decimalDigits.length ? Number(decimalDigits.slice(-1)) : null;
+}
+
+function calculatePrediction() {
+  const counts = Array(10).fill(0);
+  digits.forEach(digit => counts[digit]++);
+
+  let bestDigit = 0;
+  for (let i = 1; i < 10; i++) {
+    if (counts[i] > counts[bestDigit]) bestDigit = i;
+  }
+  return bestDigit;
+}
+
+function processTick(tick) {
+  if (!tick || tick.symbol !== activeSymbol) return;
+
+  if (tick.subscription && tick.subscription.id) {
+    activeSubscriptionId = tick.subscription.id;
+  }
+
+  const selectedMarket = markets.find(item =>
+    (item.underlying_symbol || item.symbol) === activeSymbol
+  );
+  const digit = getLastDigit(
+    tick.quote,
+    selectedMarket ? selectedMarket.pip_size || selectedMarket.pip : null
+  );
+
+  if (digit === null) return;
+
+  tickCount++;
+
+  if (pendingPrediction !== null) {
+    if (digit === pendingPrediction) matches++;
+    else differs++;
+    pendingPrediction = null;
+  }
+
+  digits.push(digit);
+  if (digits.length > 100) digits.shift();
+
+  $("lastDigit").textContent = digit;
+  $("ticks").textContent = tickCount;
+
+  if (digits.length >= 30) {
+    const estimate = calculatePrediction();
+    pendingPrediction = estimate;
+    $("prediction").textContent = estimate;
+    $("result").textContent = "Estimated next digit: " + estimate;
+    $("details").textContent =
+      "Based on the most frequent digit in the recent sample. " +
+      "This is a frequency estimate, not a guarantee.";
+  } else {
+    $("prediction").textContent = "—";
+    $("result").textContent = "Collecting sample...";
+    $("details").textContent = digits.length + " of 30 ticks collected.";
+  }
+
+  $("history").textContent = digits.slice(-30).join(" · ");
+  updateDisplay();
+}
+
+function updateDisplay() {
+  $("matches").textContent = matches;
+  $("differs").textContent = differs;
+
+  const tested = matches + differs;
+  $("accuracy").textContent = tested
+    ? ((matches / tested) * 100).toFixed(1) + "%"
+    : "—";
 }
 </script>
 </body>
-</html>
+ </html>
