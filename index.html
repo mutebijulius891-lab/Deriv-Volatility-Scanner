@@ -25,6 +25,20 @@ select{width:100%;padding:13px 12px;border:1px solid var(--line);border-radius:1
 .pip{width:8px;height:8px;border-radius:50%;background:#c8d3d0}
 .result{font-size:12px;color:var(--muted);min-height:34px;margin:7px 0 10px}
 .signal{font-weight:800;color:var(--green)}
+.signalbox{background:#eaf8f3;border:1px solid #d6eee5;border-radius:12px;padding:10px;margin:8px 0}
+.signalflag{font-size:10px;font-weight:900;letter-spacing:.5px;color:#168568}
+.signalmarket{font-size:10px;color:#6c8880;margin-left:4px;overflow-wrap:anywhere}
+.signalnumber{width:54px;height:54px;border-radius:13px;background:#159b78;color:white;display:flex;align-items:center;justify-content:center;font-size:27px;font-weight:900;margin:8px auto}
+.signalname{text-align:center;font-weight:900;color:#243b36;font-size:12px}
+.signalmeta{font-size:11px;color:#60766f;margin-top:9px}
+.signalmeta b{color:#168568}
+.expiryrow{display:flex;justify-content:space-between;align-items:center;margin-top:9px;padding-top:8px;border-top:1px solid #d7eae3;font-size:11px;color:#60766f}
+.expirybar{height:5px;background:#d7eae3;border-radius:8px;overflow:hidden;margin-top:5px}
+.expirybar i{display:block;height:100%;background:#d6a63c;width:100%}
+.expired{background:#f5f6f5;border-color:#e4e8e6}
+.expired .signalflag{color:#8b9692}
+.resultdetail{font-size:10px;color:#718382;line-height:1.4;margin-top:8px}
+
 button{border:0;border-radius:10px;background:#dff5ee;color:#14785f;padding:11px 12px;font:inherit;font-size:12px;font-weight:800;cursor:pointer;width:100%}
 button:disabled{opacity:.45;cursor:not-allowed}
 button.primary{background:var(--green);color:white}
@@ -65,22 +79,22 @@ footer b{color:var(--green)}
  <article class="tile">
   <div class="tiletop"><h3>MATCHES</h3><i class="pip" id="pip-matches"></i></div>
   <div class="result" id="result-matches">Select a market first</div>
-  <button data-scan="matches">⌕ Scan</button>
+  <button data-scan="matches">⚡ Scan</button><button class="rescan" data-rescan="matches" style="display:none;margin-top:7px">↻ Scan Again</button>
  </article>
  <article class="tile">
   <div class="tiletop"><h3>DIFFERS</h3><i class="pip" id="pip-differs"></i></div>
   <div class="result" id="result-differs">Select a market first</div>
-  <button data-scan="differs">⌕ Scan</button>
+  <button data-scan="differs">⚡ Scan</button><button class="rescan" data-rescan="differs" style="display:none;margin-top:7px">↻ Scan Again</button>
  </article>
  <article class="tile">
   <div class="tiletop"><h3>EVEN</h3><i class="pip" id="pip-even"></i></div>
   <div class="result" id="result-even">Select a market first</div>
-  <button data-scan="even">⌕ Scan</button>
+  <button data-scan="even">⚡ Scan</button><button class="rescan" data-rescan="even" style="display:none;margin-top:7px">↻ Scan Again</button>
  </article>
  <article class="tile">
   <div class="tiletop"><h3>ODD</h3><i class="pip" id="pip-odd"></i></div>
   <div class="result" id="result-odd">Select a market first</div>
-  <button data-scan="odd">⌕ Scan</button>
+  <button data-scan="odd">⚡ Scan</button><button class="rescan" data-rescan="odd" style="display:none;margin-top:7px">↻ Scan Again</button>
  </article>
 </div>
 
@@ -89,12 +103,12 @@ footer b{color:var(--green)}
  <article class="tile">
   <div class="tiletop"><h3>OVER 4</h3><i class="pip" id="pip-over"></i></div>
   <div class="result" id="result-over">Select a market first</div>
-  <button data-scan="over">⌕ Scan</button>
+  <button data-scan="over">⚡ Scan</button><button class="rescan" data-rescan="over" style="display:none;margin-top:7px">↻ Scan Again</button>
  </article>
  <article class="tile">
   <div class="tiletop"><h3>UNDER 5</h3><i class="pip" id="pip-under"></i></div>
   <div class="result" id="result-under">Select a market first</div>
-  <button data-scan="under">⌕ Scan</button>
+  <button data-scan="under">⚡ Scan</button><button class="rescan" data-rescan="under" style="display:none;margin-top:7px">↻ Scan Again</button>
  </article>
 </div>
 
@@ -212,9 +226,45 @@ function processTick(t){
 }
 function counts(){const c=Array(10).fill(0);digits.forEach(d=>c[d]++);return c}
 function pct(n,total){return total?(100*n/total):0}
+const signalExpiry={};
 function setCard(k,msg,signal,ready){
  $("result-"+k).innerHTML=msg+(signal?'<br><span class="signal">'+signal+"</span>":"");
  $("pip-"+k).style.background=ready?"#20b486":"#c8d3d0";
+ const again=document.querySelector('[data-rescan="'+k+'"]');
+ if(again)again.style.display="none";
+}
+function showSignal(k,displayValue,label,rate,detail,n){
+ const now=Date.now(),expires=now+10000;
+ signalExpiry[k]={expires,created:now};
+ const symbol=activeSymbol||"";
+ const safeDetail=detail;
+ const markup='<div class="signalbox" id="signalbox-'+k+'">'+
+  '<div><span class="signalflag">RESULT AVAILABLE</span><span class="signalmarket">'+symbol+'</span></div>'+
+  '<div class="signalnumber">'+displayValue+'</div>'+
+  '<div class="signalname">'+label+'</div>'+
+  '<div class="signalmeta">Sample rate: <b>'+rate.toFixed(1)+'%</b><br>Based on '+n+' recent live ticks</div>'+
+  '<div class="expiryrow"><span>◷ Expires in</span><b id="expiry-'+k+'">10s</b></div>'+
+  '<div class="expirybar"><i id="expirybar-'+k+'"></i></div>'+
+  '<div class="resultdetail">'+safeDetail+'<br>Historical frequency only; not a prediction or guaranteed win rate.</div>'+
+  '</div>';
+ $("result-"+k).innerHTML=markup;
+ $("pip-"+k).style.background="#20b486";
+ const again=document.querySelector('[data-rescan="'+k+'"]');
+ if(again)again.style.display="block";
+}
+function updateExpiries(){
+ const now=Date.now();
+ for(const [k,v] of Object.entries(signalExpiry)){
+  const left=Math.max(0,v.expires-now),seconds=Math.ceil(left/1000);
+  const label=$("expiry-"+k),bar=$("expirybar-"+k),box=$("signalbox-"+k);
+  if(label)label.textContent=seconds+"s";
+  if(bar)bar.style.width=(left/10000*100)+"%";
+  if(left===0){
+   if(label)label.textContent="Expired";
+   if(box)box.classList.add("expired");
+   $("pip-"+k).style.background="#c8d3d0";
+  }
+ }
 }
 function scan(k){
  if(!activeSymbol){$("connectionInfo").textContent="Choose a market and connect first.";return}
@@ -223,32 +273,29 @@ function scan(k){
  }
  const c=counts(),n=digits.length;
  const ranked=c.map((v,d)=>({d,v,rate:pct(v,n)})).sort((a,b)=>b.v-a.v||a.d-b.d);
- const top=ranked[0],second=ranked[1];
- let heading="",details="",verdict="";
+ let value="",label="",rate=0,detail="";
  if(k==="matches"){
-  heading="MATCHES · DIGIT FREQUENCY";
-  details="Most frequent digit: <b>"+top.d+"</b> — "+top.v+" of "+n+" ticks ("+top.rate.toFixed(1)+"%).<br>Next: digit "+second.d+" at "+second.rate.toFixed(1)+"%.";
-  verdict=top.rate>=15?"TOP HISTORICAL DIGIT: "+top.d:"NO CLEAR MATCH EDGE";
+  const best=ranked[0];
+  value=best.d;label="MATCH DIGIT: "+best.d;rate=best.rate;
+  detail="Most frequent last digit in this sample ("+best.v+"/"+n+"). A Matches contract wins only if the next last digit equals this digit.";
  }else if(k==="differs"){
   const rare=ranked[ranked.length-1];
-  heading="DIFFERS · LOWEST-FREQUENCY DIGIT";
-  details="Least frequent digit: <b>"+rare.d+"</b> — "+rare.v+" of "+n+" ticks ("+rare.rate.toFixed(1)+"%).<br>Differs on "+rare.d+" would have avoided that digit in "+(100-rare.rate).toFixed(1)+"% of this sample.";
-  verdict=rare.rate<=7?"LOWEST-SAMPLE DIGIT: "+rare.d:"NO STRONG DIFFERS EDGE";
+  value=rare.d;label="DIFFERS BARRIER: "+rare.d;rate=100-rare.rate;
+  detail="Least frequent digit in this sample ("+rare.v+"/"+n+"). A Differs contract wins if the next last digit is not "+rare.d+".";
  }else if(k==="even"||k==="odd"){
-  const ev=c[0]+c[2]+c[4]+c[6]+c[8],od=n-ev,hit=k==="even"?ev:od,rate=pct(hit,n);
-  heading=k.toUpperCase()+" · PARITY FREQUENCY";
-  details=(k==="even"?"Even digits (0,2,4,6,8)":"Odd digits (1,3,5,7,9)")+": <b>"+hit+"/"+n+"</b> ("+rate.toFixed(1)+"%).<br>Opposite parity: "+(n-hit)+"/"+n+" ("+pct(n-hit,n).toFixed(1)+"%).";
-  verdict=rate>=55?"MORE FREQUENT IN SAMPLE":rate<=45?"LESS FREQUENT IN SAMPLE":"NO PARITY BIAS IN SAMPLE";
+  const ev=c[0]+c[2]+c[4]+c[6]+c[8],od=n-ev,hit=k==="even"?ev:od;
+  value=k==="even"?"EVEN":"ODD";label=k.toUpperCase()+" DIGITS";rate=pct(hit,n);
+  detail=(k==="even"?"Even digits 0, 2, 4, 6, 8":"Odd digits 1, 3, 5, 7, 9")+" occurred "+hit+" times in "+n+" ticks.";
  }else{
-  const over=c.slice(5).reduce((a,b)=>a+b,0),under=n-over,hit=k==="over"?over:under,rate=pct(hit,n);
-  heading=(k==="over"?"OVER 4":"UNDER 5")+" · RANGE FREQUENCY";
-  details=(k==="over"?"Digits 5–9":"Digits 0–4")+": <b>"+hit+"/"+n+"</b> ("+rate.toFixed(1)+"%).<br>Opposite range: "+(n-hit)+"/"+n+" ("+pct(n-hit,n).toFixed(1)+"%).";
-  verdict=rate>=55?"MORE FREQUENT IN SAMPLE":rate<=45?"LESS FREQUENT IN SAMPLE":"NO RANGE BIAS IN SAMPLE";
+  const over=c.slice(5).reduce((a,b)=>a+b,0),under=n-over,hit=k==="over"?over:under;
+  value=k==="over"?"OVER 4":"UNDER 5";label=k==="over"?"DIGITS 5–9":"DIGITS 0–4";rate=pct(hit,n);
+  detail=(k==="over"?"Digits 5–9":"Digits 0–4")+" occurred "+hit+" times in "+n+" ticks.";
  }
- const quality=n>=100?"SAMPLE OBSERVATION · NOT A PREDICTION":"SMALL SAMPLE";
- setCard(k,"<b>"+heading+"</b><br>"+details+"<br><small>Sample: "+n+" recent ticks · expected average "+(n/10).toFixed(1)+" per digit</small>",verdict+" · "+quality,true);
+ showSignal(k,value,label,rate,detail,n);
 }
-document.querySelectorAll("[data-scan]").forEach(b=>b.addEventListener("click",()=>scan(b.dataset.scan)));
+setInterval(updateExpiries,250);
+
+document.querySelectorAll("[data-scan],[data-rescan]").forEach(b=>b.addEventListener("click",()=>scan(b.dataset.scan||b.dataset.rescan)));
 $("connect").addEventListener("click",connect);$("stop").addEventListener("click",stop);
 $("market").addEventListener("change",()=>{if(socket&&socket.readyState===WebSocket.OPEN)startFeed()});
 </script>
