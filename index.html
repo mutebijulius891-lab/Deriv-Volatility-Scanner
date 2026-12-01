@@ -116,9 +116,9 @@ footer b{color:var(--green)}
 
 <script>
 "use strict";
-const ENDPOINT="wss://ws.derivws.com/websockets/v3?app_id=1089";
+const ENDPOINT="wss://api.derivws.com/trading/v1/options/ws/public";
 const $=id=>document.getElementById(id);
-let socket=null,markets=[],activeSymbol=null,subscriptionId=null,digits=[],tickCount=0,reqTimer=null;
+let socket=null,markets=[],activeSymbol=null,subscriptionId=null,digits=[],tickCount=0,reqTimer=null,pingTimer=null;
 const MIN_SAMPLE=50,WINDOW=100;
 function status(s,connected=false){$("status").textContent=s;$("dot").classList.toggle("on",connected)}
 function send(data){if(!socket||socket.readyState!==WebSocket.OPEN)return false;socket.send(JSON.stringify(data));return true}
@@ -130,20 +130,38 @@ function connect(){
  if(socket&&socket.readyState===WebSocket.CONNECTING)return;
  $("connect").disabled=true;status("Connecting…");
  try{socket=new WebSocket(ENDPOINT)}catch(e){status("Connection failed");$("connect").disabled=false;return}
- socket.onopen=()=>{status("Connected",true);requestMarkets()};
+ socket.onopen=()=>{
+  status("Connected · requesting markets",true);
+  $("connectionInfo").textContent="WebSocket connected. Requesting available markets…";
+  requestMarkets();
+  clearInterval(pingTimer);
+  pingTimer=setInterval(()=>{send({ping:1})},30000);
+ };
  socket.onmessage=e=>{
   let m;try{m=JSON.parse(e.data)}catch{return}
-  if(m.error){status("API: "+(m.error.message||"Request error"),false);$("connectionInfo").textContent=m.error.message||"Deriv returned an error";return}
+  if(m.error){
+   const reason=(m.error.code?m.error.code+": ":"")+(m.error.message||"Request error");
+   status("API error",false);
+   $("connectionInfo").textContent="Deriv API error: "+reason;
+   $("connect").disabled=false;
+   return
+  }
   if(m.msg_type==="active_symbols")handleMarkets(m);
   if(m.msg_type==="tick")processTick(m.tick);
  };
- socket.onerror=()=>{status("Connection error");$("connect").disabled=false};
- socket.onclose=()=>{status("Disconnected");$("connect").disabled=false;$("market").disabled=true};
+ socket.onerror=()=>{status("Connection error");$("connectionInfo").textContent="Could not open the Deriv WebSocket. Check internet access or whether this site is allowed to use WebSockets."; $("connect").disabled=false};
+ socket.onclose=e=>{
+  clearInterval(pingTimer);
+  status("Disconnected");
+  $("connectionInfo").textContent="Deriv connection closed (code "+e.code+(e.reason?": "+e.reason:"")+"). Press CONNECT to retry.";
+  $("connect").disabled=false;$("market").disabled=true;
+  activeSymbol=null;subscriptionId=null;
+ };
 }
 function requestMarkets(){
  markets=[];$("market").disabled=true;$("market").innerHTML="<option>Loading markets…</option>";
  if(!send({active_symbols:"brief",req_id:1})){status("Not connected");return}
- clearTimeout(reqTimer);reqTimer=setTimeout(()=>{if(!markets.length){status("Market list timed out");$("connect").disabled=false}},12000);
+ clearTimeout(reqTimer);reqTimer=setTimeout(()=>{if(!markets.length){status("Market list timed out");$("connectionInfo").textContent="Connected, but Deriv did not return its market list within 12 seconds. Check the API response or retry."; $("connect").disabled=false}},12000);
 }
 function handleMarkets(msg){
  clearTimeout(reqTimer);
