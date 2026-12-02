@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Deriv Volatility Scanner — Fast</title>
+<title>Deriv Volatility Scanner — Sync + Entries/Exits</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;padding:18px;background:#0b1220;color:#e8eef8;font-family:Arial,sans-serif}
@@ -13,25 +13,45 @@ p{color:#aab8cc}
 button,select{padding:12px;border-radius:8px;border:0;font-size:15px}
 button{background:#55d6a2;color:#07111d;font-weight:bold;cursor:pointer}
 select{background:#263952;color:white;width:100%;margin:8px 0}
-button:disabled{opacity:.5;cursor:not-allowed}
+button:disabled{opacity:.45;cursor:not-allowed}
+button.ghost{background:#263952;color:#e8eef8}
+button.danger{background:#ff7777}
 .stats{display:grid;grid-template-columns:repeat(2,1fr);gap:10px}
 .stat{background:#17243a;padding:13px;border-radius:10px}
 .stat small{color:#9eacc1}
 .stat strong{display:block;font-size:22px;margin-top:6px}
-.green{color:#55d6a2}.red{color:#ff7777}.amber{color:#ffbf5e}
+.green{color:#55d6a2}.red{color:#ff7777}.amber{color:#ffbf5e}.dim{color:#7b8aa3}
 #status{overflow-wrap:anywhere;line-height:1.45;margin-bottom:10px}
 .signal{font-size:20px;font-weight:bold;color:#55d6a2}
+.signal.hold{color:#ffbf5e}
+.signal.entry{color:#07111d;background:#55d6a2;padding:8px 12px;border-radius:8px;animation:pulse 1s ease-in-out infinite}
+@keyframes pulse{0%,100%{box-shadow:0 0 0 0 rgba(85,214,162,.5)}50%{box-shadow:0 0 0 8px rgba(85,214,162,0)}}
 .note{font-size:12px;line-height:1.5;color:#9eacc1}
-.bar{height:8px;background:#0d1729;border-radius:4px;overflow:hidden;margin-top:8px}
+.bar{height:10px;background:#0d1729;border-radius:5px;overflow:hidden;margin-top:8px;position:relative}
 .bar>i{display:block;height:100%;background:#55d6a2;width:0%;transition:width .15s ease}
+.bar.base::after{content:"";position:absolute;left:10%;top:0;bottom:0;width:2px;background:#ff7777}
 .hist{display:flex;flex-wrap:wrap;gap:4px;font-family:monospace}
 .hist span{background:#0d1729;padding:2px 6px;border-radius:4px}
 .hist span.hot{background:#55d6a2;color:#07111d;font-weight:bold}
+table{width:100%;border-collapse:collapse;font-size:13px;margin-top:6px}
+th,td{padding:6px 8px;text-align:left;border-bottom:1px solid #293b55}
+th{color:#9eacc1;font-weight:normal}
+tr.winner td{color:#55d6a2;font-weight:bold}
+.badge{display:inline-block;padding:2px 8px;border-radius:6px;font-size:11px;font-weight:bold;color:#07111d}
+.badge.major{background:#55d6a2}
+.badge.minor{background:#ffbf5e}
+.badge.hold{background:#ff7777}
+.badge.win{background:#55d6a2}
+.badge.loss{background:#ff7777}
+.badge.other{background:#7b8aa3}
+.trade-row{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 8px;border-bottom:1px solid #293b55;font-size:13px}
+.trade-row small{color:#9eacc1}
+.btn-row{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 </style>
 </head>
 <body>
-<h1>Deriv Volatility Scanner — Fast</h1>
-<p>Live market data · First estimate in ≤ 5s · Refined continuously</p>
+<h1>Deriv Volatility Scanner — Sync + Entries</h1>
+<p>Multi-model sync · Match-majority gating · Explicit entry/exit signals</p>
 
 <div class="panel">
  <div id="status">Not connected. Press Connect.</div>
@@ -41,26 +61,60 @@ button:disabled{opacity:.5;cursor:not-allowed}
 <div class="panel">
  <label for="market">Volatility Index</label>
  <select id="market" disabled><option value="">Connect first</option></select>
- <button id="scanBtn" onclick="scan()" disabled>SCAN</button>
- <button onclick="stopScan()" style="background:#ff7777;margin-left:5px">STOP</button>
+ <div class="btn-row">
+  <button id="scanBtn" onclick="scan()" disabled>SCAN</button>
+  <button class="danger" onclick="stopScan()">STOP</button>
+ </div>
+ <label style="display:flex;align-items:center;gap:8px;margin-top:10px;font-size:14px;color:#aab8cc">
+  <input type="checkbox" id="strictMode" checked>
+  Strict: ENTRY at ≥22% & stable 3 ticks · EXIT at <15% · timeout 5 ticks
+ </label>
 </div>
 
 <div class="stats">
  <div class="stat"><small>Last digit</small><strong id="lastDigit">—</strong></div>
- <div class="stat"><small>Estimated next</small><strong id="prediction">—</strong></div>
- <div class="stat"><small>Confidence</small><strong id="confidence">—</strong></div>
- <div class="stat"><small>Sample size</small><strong id="sample">0</strong></div>
+ <div class="stat"><small>Sync winner</small><strong id="winner" class="dim">—</strong></div>
+ <div class="stat"><small>Predicted digit</small><strong id="prediction">—</strong></div>
+ <div class="stat"><small>Signal</small><strong id="signalBadge" class="dim">—</strong></div>
+ <div class="stat"><small>Winner hit-rate</small><strong id="winnerRate" class="dim">—</strong></div>
+ <div class="stat"><small>vs. baseline</small><strong id="lift" class="dim">—</strong></div>
  <div class="stat"><small>Matches</small><strong class="green" id="matches">0</strong></div>
  <div class="stat"><small>Differs</small><strong class="red" id="differs">0</strong></div>
  <div class="stat"><small>Ticks</small><strong id="ticks">0</strong></div>
- <div class="stat"><small>Match rate</small><strong id="accuracy">—</strong></div>
+ <div class="stat"><small>Overall rate</small><strong id="accuracy">—</strong></div>
 </div>
 
 <div class="panel">
- <h3>Result</h3>
- <div id="result" class="signal">Waiting for scan</div>
- <div class="bar"><i id="progressBar"></i></div>
+ <h3>Trade signal</h3>
+ <div id="result" class="signal hold">Waiting for scan</div>
+ <div class="bar base"><i id="progressBar"></i></div>
  <p id="details">Connect, choose an index, press Scan.</p>
+ <div class="btn-row">
+   <button id="enterBtn" class="ghost" disabled onclick="manualEnter()">ENTER NOW</button>
+   <button id="exitBtn" class="danger" disabled onclick="manualExit()">EXIT</button>
+ </div>
+</div>
+
+<div class="stats" style="grid-template-columns:repeat(3,1fr)">
+ <div class="stat"><small>Total trades</small><strong id="tradeCount">0</strong></div>
+ <div class="stat"><small>Wins</small><strong class="green" id="winCount">0</strong></div>
+ <div class="stat"><small>Losses</small><strong class="red" id="lossCount">0</strong></div>
+ <div class="stat"><small>Win rate</small><strong id="winRate">—</strong></div>
+ <div class="stat"><small>Avg ticks held</small><strong id="avgHold">—</strong></div>
+ <div class="stat"><small>Streak</small><strong id="streak">—</strong></div>
+</div>
+
+<div class="panel">
+ <h3>Trade log</h3>
+ <div id="tradeLog"><em class="dim">No trades yet. Entry fires only when a model clears the threshold.</em></div>
+</div>
+
+<div class="panel">
+ <h3>Model leaderboard</h3>
+ <table id="leaderboard">
+  <thead><tr><th>Model</th><th>Tested</th><th>Hits</th><th>Rate</th></tr></thead>
+  <tbody><tr><td colspan="4" class="dim">No data yet</td></tr></tbody>
+ </table>
 </div>
 
 <div class="panel">
@@ -69,365 +123,471 @@ button:disabled{opacity:.5;cursor:not-allowed}
 </div>
 
 <p class="note">
-Public Deriv data only · no trading. The estimate is a frequency/recency heuristic
-and is <strong>not</strong> a guaranteed prediction or a proven trading edge. The "matches/differs"
-counter is a sanity check, not evidence of profitability.
+Public Deriv data only · no trading executes. The entry/exit engine is a decision-support
+tool. On random markets the correct signal is <strong>HOLD</strong>, and this tool will say so.
+Any real "MAJOR" entry is either a genuine market bias or a statistical fluke — verify over hundreds
+of trades before trusting it.
 </p>
 
 <script>
 "use strict";
 
-const ENDPOINT = "wss://api.derivws.com/trading/v1/options/ws/public";
-const FAST_RESULT_MS = 5000;   // deliver first estimate at or before 5s
-const MAX_HISTORY   = 200;
-const MIN_SAMPLE_FAST = 5;     // relax: 5 ticks is enough for a fast estimate
-const MIN_SAMPLE_REFINED = 30; // mark refined once we have this many
+const ENDPOINT   = "wss://api.derivws.com/trading/v1/options/ws/public";
+const FAST_MS    = 5000;
+const MAX_HISTORY = 300;
+const MIN_SAMPLE_FAST = 5;
+const WINDOW      = 40;
+const MIN_TESTED  = 20;
+const RESET_AFTER = 200;
 
-let socket = null;
-let markets = [];
-let activeSymbol = null;
-let activeSubscriptionId = null;
+// Entry / exit thresholds — STRICT (checked) vs. LOOSE (unchecked)
+const CFG_STRICT = {
+  ENTRY_RATE: 0.22, EXIT_RATE: 0.15, STABLE_TICKS: 3, MAX_HOLD: 5, MAJOR: 0.20, MINOR: 0.13
+};
+const CFG_LOOSE  = {
+  ENTRY_RATE: 0.15, EXIT_RATE: 0.12, STABLE_TICKS: 2, MAX_HOLD: 8, MAJOR: 0.20, MINOR: 0.10
+};
+const cfg = () => $("strictMode").checked ? CFG_STRICT : CFG_LOOSE;
 
-let digits = [];
-let pendingPrediction = null;
-let matches = 0, differs = 0, tickCount = 0;
-let requestTimer = null;
+let socket=null, markets=[], activeSymbol=null, activeSubscriptionId=null;
+let digits=[];
+let tickCount=0;
+let scanStartMs=0, fastTimer=null, fastResultDelivered=false;
+let reconnectAttempts=0, wantConnected=false, requestTimer=null;
 
-let scanStartMs = 0;
-let fastTimer = null;
-let fastResultDelivered = false;
-let reconnectAttempts = 0;
-let wantConnected = false;
+// Sync model state
+const MODELS = ["mode","recency-mode","persist","markov1","weighted"];
+const modelStats = {};
+const predictionQueue = [];
+
+// Candidate-winner tracking (stability)
+let lastWinnerCandidate = null;
+let winnerStability = 0;
+
+// Open trade state
+let openTrade = null;
+// openTrade = { entryDigit, model, rate, entryTick, enteredAt }
+let tradeLog = [];        // { entryDigit, predicted, model, rate, entryTick, exitTick, ticksHeld, outcome, reason }
+let tradeStats = { wins:0, losses:0, others:0, ticksHeldSum:0, streak:0, bestStreak:0, worstStreak:0 };
 
 const $ = id => document.getElementById(id);
 const setStatus = m => { $("status").textContent = m; };
 
-function sendRequest(payload) {
-  if (!socket || socket.readyState !== WebSocket.OPEN) return false;
-  socket.send(JSON.stringify(payload));
-  return true;
+function resetModels() {
+  predictionQueue.length = 0;
+  for (const m of MODELS) modelStats[m] = { tested: 0, hits: 0 };
+  lastWinnerCandidate = null; winnerStability = 0;
+}
+
+function sendRequest(p) {
+  if(!socket || socket.readyState!==WebSocket.OPEN) return false;
+  socket.send(JSON.stringify(p)); return true;
 }
 
 /* ---------- Connection ---------- */
-function connect() {
-  wantConnected = true;
-  if (socket && socket.readyState === WebSocket.OPEN) {
-    requestMarkets(); return;
-  }
-  if (socket && socket.readyState === WebSocket.CONNECTING) return;
+function connect(){
+  wantConnected=true;
+  if(socket?.readyState===WebSocket.OPEN){ requestMarkets(); return; }
+  if(socket?.readyState===WebSocket.CONNECTING) return;
+  $("connectBtn").disabled=true; setStatus("Connecting...");
+  try{ socket=new WebSocket(ENDPOINT); }
+  catch(e){ setStatus("Socket error: "+e.message); $("connectBtn").disabled=false; return; }
 
-  $("connectBtn").disabled = true;
-  setStatus("Connecting...");
-
-  try { socket = new WebSocket(ENDPOINT); }
-  catch (e) { setStatus("Cannot create socket: " + e.message); $("connectBtn").disabled = false; return; }
-
-  socket.onopen = () => {
-    reconnectAttempts = 0;
-    setStatus("Connected. Loading markets...");
-    requestMarkets();
+  socket.onopen=()=>{ reconnectAttempts=0; setStatus("Connected. Loading markets..."); requestMarkets(); };
+  socket.onmessage=ev=>{
+    let msg; try{ msg=JSON.parse(ev.data); }catch{ return; }
+    if(msg.error){ setStatus("Deriv error: "+(msg.error.message||"unknown")); if(msg.req_id===1) $("connectBtn").disabled=false; return; }
+    if(msg.msg_type==="active_symbols") return handleActiveSymbols(msg);
+    if(msg.msg_type==="tick") return processTick(msg.tick);
+    if(msg.msg_type==="history") return seedHistory(msg.history);
   };
-
-  socket.onmessage = ev => {
-    let msg; try { msg = JSON.parse(ev.data); }
-    catch { return; }
-
-    if (msg.error) {
-      setStatus("Deriv error: " + (msg.error.message || "unknown"));
-      if (msg.req_id === 1) $("connectBtn").disabled = false;
-      return;
-    }
-    if (msg.msg_type === "active_symbols") return handleActiveSymbols(msg);
-    if (msg.msg_type === "tick") return processTick(msg.tick);
-    if (msg.msg_type === "history") return seedHistory(msg.history);
-  };
-
-  socket.onerror = () => setStatus("Socket error. Retrying soon...");
-
-  socket.onclose = () => {
+  socket.onerror=()=>setStatus("Socket error. Retrying...");
+  socket.onclose=()=>{
     clearTimeout(requestTimer); clearTimeout(fastTimer);
-    $("connectBtn").disabled = false;
-    $("scanBtn").disabled = true;
-    $("market").disabled = true;
-    activeSymbol = null; activeSubscriptionId = null;
-
-    if (wantConnected && reconnectAttempts < 5) {
+    $("connectBtn").disabled=false; $("scanBtn").disabled=true; $("market").disabled=true;
+    activeSymbol=null; activeSubscriptionId=null;
+    if(wantConnected && reconnectAttempts<5){
       reconnectAttempts++;
-      const delay = Math.min(8000, 800 * 2 ** reconnectAttempts);
-      setStatus(`Disconnected. Reconnecting in ${(delay/1000).toFixed(1)}s...`);
-      setTimeout(connect, delay);
-    } else {
-      setStatus("Disconnected.");
-    }
+      const d=Math.min(8000,800*2**reconnectAttempts);
+      setStatus(`Disconnected. Reconnecting in ${(d/1000).toFixed(1)}s...`);
+      setTimeout(connect,d);
+    } else setStatus("Disconnected.");
   };
 }
 
-function requestMarkets() {
-  markets = [];
-  $("market").disabled = true;
-  $("scanBtn").disabled = true;
-  $("market").innerHTML = '<option value="">Loading...</option>';
-  if (!sendRequest({ active_symbols: "brief", req_id: 1 })) return;
-
+function requestMarkets(){
+  markets=[]; $("market").disabled=true; $("scanBtn").disabled=true;
+  $("market").innerHTML='<option value="">Loading...</option>';
+  if(!sendRequest({active_symbols:"brief",req_id:1})) return;
   clearTimeout(requestTimer);
-  requestTimer = setTimeout(() => {
-    if (markets.length === 0) {
-      setStatus("Market list timed out. Try Connect again.");
-      $("connectBtn").disabled = false;
-    }
-  }, 12000);
+  requestTimer=setTimeout(()=>{
+    if(!markets.length){ setStatus("Market list timed out. Try Connect again."); $("connectBtn").disabled=false; }
+  },12000);
 }
 
-function handleActiveSymbols(msg) {
+function handleActiveSymbols(msg){
   clearTimeout(requestTimer);
-  const all = Array.isArray(msg.active_symbols) ? msg.active_symbols : [];
-
-  markets = all.filter(it => {
-    const sym  = String(it.underlying_symbol || it.symbol || "");
-    const name = String(it.underlying_symbol_name || it.display_name || "");
-    const searchable = `${name} ${sym} ${it.submarket||""} ${it.market||""}`.toLowerCase();
-    return searchable.includes("volatility") ||
+  const all=Array.isArray(msg.active_symbols)?msg.active_symbols:[];
+  markets=all.filter(it=>{
+    const sym=String(it.underlying_symbol||it.symbol||"");
+    const nm =String(it.underlying_symbol_name||it.display_name||"");
+    const s=`${nm} ${sym} ${it.submarket||""} ${it.market||""}`.toLowerCase();
+    return s.includes("volatility") ||
       /^1hz(10|15|25|30|50|75|90|100|150|200|250|300|400|500)v$/i.test(sym) ||
       /^r_(10|25|50|75|100)$/i.test(sym);
   });
-
-  const select = $("market");
-  select.innerHTML = "";
-  if (!markets.length) {
-    select.innerHTML = '<option value="">No Volatility indices found</option>';
-    setStatus(`Got ${all.length} symbols, 0 matched.`);
-    $("connectBtn").disabled = false;
-    return;
-  }
-  markets.sort((a,b) => {
-    const an = a.underlying_symbol_name || a.display_name || a.underlying_symbol || "";
-    const bn = b.underlying_symbol_name || b.display_name || b.underlying_symbol || "";
-    return an.localeCompare(bn, undefined, { numeric:true });
+  const sel=$("market"); sel.innerHTML="";
+  if(!markets.length){ sel.innerHTML='<option value="">No Volatility indices</option>'; setStatus(`0 of ${all.length} symbols matched.`); $("connectBtn").disabled=false; return; }
+  markets.sort((a,b)=>{
+    const an=a.underlying_symbol_name||a.display_name||a.underlying_symbol||"";
+    const bn=b.underlying_symbol_name||b.display_name||b.underlying_symbol||"";
+    return an.localeCompare(bn,undefined,{numeric:true});
   });
-  markets.forEach(it => {
-    const sym  = it.underlying_symbol || it.symbol;
-    const name = it.underlying_symbol_name || it.display_name || sym;
-    if (!sym) return;
-    const o = document.createElement("option");
-    o.value = sym; o.textContent = `${name} (${sym})`;
-    select.appendChild(o);
+  markets.forEach(it=>{
+    const sym=it.underlying_symbol||it.symbol; if(!sym)return;
+    const o=document.createElement("option"); o.value=sym;
+    o.textContent=`${it.underlying_symbol_name||it.display_name||sym} (${sym})`;
+    sel.appendChild(o);
   });
-  select.disabled = false;
-  $("scanBtn").disabled = false;
-  $("connectBtn").disabled = false;
-  setStatus(`Connected. ${markets.length} Volatility indices available.`);
+  sel.disabled=false; $("scanBtn").disabled=false; $("connectBtn").disabled=false;
+  setStatus(`Connected. ${markets.length} indices.`);
 }
 
 /* ---------- Scan lifecycle ---------- */
-function resetScanState() {
-  digits = [];
-  pendingPrediction = null;
-  matches = 0; differs = 0; tickCount = 0;
-  fastResultDelivered = false;
-  scanStartMs = performance.now();
-  updateDisplay();
-  $("lastDigit").textContent = "—";
-  $("prediction").textContent = "—";
-  $("confidence").textContent = "—";
-  $("sample").textContent = "0";
-  $("progressBar").style.width = "0%";
+function resetScan(){
+  digits=[]; tickCount=0; fastResultDelivered=false; scanStartMs=performance.now();
+  resetModels();
+  openTrade=null; tradeLog=[]; tradeStats={wins:0,losses:0,others:0,ticksHeldSum:0,streak:0,bestStreak:0,worstStreak:0};
+  $("lastDigit").textContent="—"; $("prediction").textContent="—";
+  $("winner").textContent="—"; $("winner").className="dim";
+  $("winnerRate").textContent="—"; $("winnerRate").className="dim";
+  $("lift").textContent="—"; $("lift").className="dim";
+  $("signalBadge").textContent="—"; $("signalBadge").className="dim";
+  $("matches").textContent="0"; $("differs").textContent="0";
+  $("ticks").textContent="0"; $("accuracy").textContent="—";
+  $("progressBar").style.width="0%";
+  updateTradeStats(); renderTradeLog(); renderLeaderboard();
 }
 
-function scan() {
-  if (!socket || socket.readyState !== WebSocket.OPEN) { setStatus("Connect first."); return; }
-  const symbol = $("market").value;
-  if (!symbol) { setStatus("Pick an index."); return; }
-
-  if (activeSubscriptionId) sendRequest({ forget: activeSubscriptionId });
-  else if (activeSymbol)    sendRequest({ forget_all: "ticks" });
-
-  activeSymbol = symbol;
-  activeSubscriptionId = null;
-  resetScanState();
-
-  $("result").textContent = "Collecting ticks...";
-  $("details").textContent = "Fetching recent history for instant context...";
-  setStatus("Scanning " + symbol);
-
-  // Seed with history to have data immediately (usually <300ms).
-  sendRequest({ ticks_history: symbol, count: 60, end: "latest", style: "ticks", req_id: 2 });
-
-  // Subscribe live ticks.
-  sendRequest({ ticks: symbol, subscribe: 1, req_id: 3 });
-
-  // Hard 5s deadline: deliver fast result using whatever we have.
+function scan(){
+  if(!socket || socket.readyState!==WebSocket.OPEN){ setStatus("Connect first."); return; }
+  const symbol=$("market").value; if(!symbol){ setStatus("Pick an index."); return; }
+  if(activeSubscriptionId) sendRequest({forget:activeSubscriptionId});
+  else if(activeSymbol)   sendRequest({forget_all:"ticks"});
+  activeSymbol=symbol; activeSubscriptionId=null;
+  resetScan();
+  $("result").textContent="Collecting ticks..."; $("result").className="signal hold";
+  $("details").textContent="Fetching history for instant context...";
+  setStatus("Scanning "+symbol);
+  sendRequest({ticks_history:symbol,count:120,end:"latest",style:"ticks",req_id:2});
+  sendRequest({ticks:symbol,subscribe:1,req_id:3});
   clearTimeout(fastTimer);
-  fastTimer = setTimeout(deliverFastResult, FAST_RESULT_MS);
+  fastTimer=setTimeout(deliverFastResult,FAST_MS);
 }
 
-function seedHistory(h) {
-  if (!Array.isArray(h) || !h.length) return;
-  const market = markets.find(m => (m.underlying_symbol || m.symbol) === activeSymbol);
-  const pip = market ? (market.pip_size ?? market.pip) : null;
-
-  h.forEach(t => {
-    const d = getLastDigit(t.quote, pip);
-    if (d !== null) digits.push(d);
-  });
+function seedHistory(h){
+  if(!Array.isArray(h)||!h.length) return;
+  const mkt=markets.find(m=>(m.underlying_symbol||m.symbol)===activeSymbol);
+  const pip=mkt?(mkt.pip_size ?? mkt.pip):null;
+  h.forEach(t=>{ const d=getLastDigit(t.quote,pip); if(d!==null) digits.push(d); });
   trim();
-  $("details").textContent = `Loaded ${digits.length} historical ticks. Waiting for live tick...`;
-  $("sample").textContent = digits.length;
-  maybePublishEstimate();
+  $("details").textContent=`Loaded ${digits.length} historical ticks.`;
+  publishEstimate();
 }
 
-function stopScan() {
+function stopScan(){
   clearTimeout(fastTimer);
-  wantConnected = false; // do not auto-reconnect from stop
-  if (socket && socket.readyState === WebSocket.OPEN) {
-    if (activeSubscriptionId) sendRequest({ forget: activeSubscriptionId });
-    else sendRequest({ forget_all: "ticks" });
+  if(openTrade) closeTrade(null,"MANUAL");
+  wantConnected=false;
+  if(socket && socket.readyState===WebSocket.OPEN){
+    if(activeSubscriptionId) sendRequest({forget:activeSubscriptionId});
+    else sendRequest({forget_all:"ticks"});
   }
-  activeSymbol = null; activeSubscriptionId = null;
-  setStatus("Scan stopped.");
-  $("result").textContent = "Stopped";
-  $("details").textContent = "Press Scan to run again.";
+  activeSymbol=null; activeSubscriptionId=null;
+  setStatus("Scan stopped."); $("result").textContent="Stopped"; $("result").className="signal hold";
+  $("details").textContent="Press Scan to run again.";
+  $("enterBtn").disabled=true; $("exitBtn").disabled=true;
 }
 
-/* ---------- Tick handling ---------- */
-function getLastDigit(quote, pipSize) {
-  const dec = Number.isInteger(Number(pipSize)) ? Math.max(0, Math.min(10, Number(pipSize))) : null;
-  const s = dec !== null ? Number(quote).toFixed(dec) : String(quote);
-  const d = s.replace(/[^0-9]/g, "");
-  return d.length ? Number(d.slice(-1)) : null;
+/* ---------- Digits ---------- */
+function getLastDigit(q,pip){
+  const dec=Number.isInteger(Number(pip))?Math.max(0,Math.min(10,Number(pip))):null;
+  const s=dec!==null?Number(q).toFixed(dec):String(q);
+  const d=s.replace(/[^0-9]/g,"");
+  return d.length?Number(d.slice(-1)):null;
 }
+function trim(){ while(digits.length>MAX_HISTORY) digits.shift(); }
 
-function processTick(tick) {
-  if (!tick || tick.symbol !== activeSymbol) return;
-  if (tick.subscription?.id) activeSubscriptionId = tick.subscription.id;
+/* ---------- Predictors ---------- */
+function predictMode(d){ if(!d.length)return null;
+  const c=Array(10).fill(0); d.forEach(x=>c[x]++);
+  let b=0; for(let i=1;i<10;i++) if(c[i]>c[b]) b=i; return b; }
+function predictRecencyMode(d){ if(!d.length)return null;
+  const c=Array(10).fill(0); const n=d.length;
+  for(let i=0;i<n;i++) c[d[i]]+=0.5+0.5*(i/Math.max(1,n-1));
+  let b=0; for(let i=1;i<10;i++) if(c[i]>c[b]) b=i; return b; }
+function predictPersist(d){ return d.length?d[d.length-1]:null; }
+function predictMarkov1(d){
+  if(d.length<3) return null;
+  const last=d[d.length-1]; const c=Array(10).fill(0); let tot=0;
+  for(let i=0;i<d.length-1;i++){ if(d[i]===last){ c[d[i+1]]++; tot++; } }
+  if(!tot) return predictMode(d);
+  let b=0; for(let i=1;i<10;i++) if(c[i]>c[b]) b=i; return b;
+}
+function predictWeighted(d){ if(!d.length)return null;
+  const c=Array(10).fill(0); const n=d.length;
+  for(let i=0;i<n;i++) c[d[i]]+=(i+1);
+  let b=0; for(let i=1;i<10;i++) if(c[i]>c[b]) b=i; return b; }
 
-  const market = markets.find(m => (m.underlying_symbol || m.symbol) === activeSymbol);
-  const digit = getLastDigit(tick.quote, market ? (market.pip_size ?? market.pip) : null);
-  if (digit === null) return;
+const PREDICTORS = {
+  "mode": predictMode,
+  "recency-mode": predictRecencyMode,
+  "persist": predictPersist,
+  "markov1": predictMarkov1,
+  "weighted": predictWeighted
+};
+
+/* ---------- Tick processing ---------- */
+function processTick(tick){
+  if(!tick || tick.symbol!==activeSymbol) return;
+  if(tick.subscription?.id) activeSubscriptionId=tick.subscription.id;
+  const mkt=markets.find(m=>(m.underlying_symbol||m.symbol)===activeSymbol);
+  const digit=getLastDigit(tick.quote,mkt?(mkt.pip_size ?? mkt.pip):null);
+  if(digit===null) return;
 
   tickCount++;
-  if (pendingPrediction !== null) {
-    (digit === pendingPrediction) ? matches++ : differs++;
-    pendingPrediction = null;
+
+  // ---- Score model predictions ----
+  for(const p of predictionQueue){
+    const s=modelStats[p.model]; s.tested++;
+    if(p.digit===digit) s.hits++;
+  }
+  predictionQueue.length=0;
+
+  // ---- Rolling reset ----
+  if(tickCount % RESET_AFTER === 0){
+    for(const m of MODELS){
+      const s=modelStats[m];
+      s.hits=Math.round(s.hits*0.5);
+      s.tested=Math.round(s.tested*0.5);
+    }
   }
 
-  digits.push(digit);
-  trim();
-  $("lastDigit").textContent = digit;
-  $("ticks").textContent = tickCount;
-  $("sample").textContent = digits.length;
-  updateDisplay();
+  digits.push(digit); trim();
+
+  // ---- Resolve open trade on this tick (the digit we predicted is NOW known) ----
+  if(openTrade){
+    const outcome = (digit === openTrade.entryDigit) ? "WIN" : "LOSS";
+    closeTrade(digit, outcome);
+  }
+
+  // ---- Ask every model for a fresh prediction ----
+  const freshPreds = {};
+  for(const m of MODELS){
+    const pred = PREDICTORS[m](digits);
+    if(pred!==null){ predictionQueue.push({model:m,digit:pred}); freshPreds[m]=pred; }
+  }
+
+  // ---- Winner stability tracking ----
+  const w = pickWinner();
+  if(w.model && w.model === lastWinnerCandidate) winnerStability++;
+  else { lastWinnerCandidate = w.model; winnerStability = 1; }
+
+  $("lastDigit").textContent=digit;
+  $("ticks").textContent=tickCount;
   renderHistory();
+  publishEstimate(w, freshPreds);
 
-  // First result must not wait for the 5s timer if data arrives early:
-  if (!fastResultDelivered && performance.now() - scanStartMs <= FAST_RESULT_MS) {
-    maybePublishEstimate();
+  // ---- Entry / exit decision engine ----
+  evaluateEntryExit(w, freshPreds);
+
+  if(!fastResultDelivered && performance.now()-scanStartMs >= FAST_MS) fastResultDelivered=true;
+}
+
+/* ---------- Winner + leaderboard ---------- */
+function modelRate(m){ const s=modelStats[m]; return s.tested?s.hits/s.tested:0; }
+
+function pickWinner(){
+  let best=null, bestRate=-1;
+  for(const m of MODELS){
+    const s=modelStats[m];
+    if(s.tested<MIN_TESTED) continue;
+    const r=modelRate(m);
+    if(r>bestRate){ best=m; bestRate=r; }
+  }
+  return { model:best, rate: bestRate<0?0:bestRate };
+}
+
+function renderLeaderboard(){
+  const tbody=$("leaderboard").querySelector("tbody");
+  const w=pickWinner();
+  tbody.innerHTML = MODELS.map(m=>{
+    const s=modelStats[m];
+    const r=s.tested?(100*s.hits/s.tested).toFixed(1)+"%":"—";
+    return `<tr class="${m===w.model?"winner":""}"><td>${m}</td><td>${s.tested}</td><td>${s.hits}</td><td>${r}</td></tr>`;
+  }).join("");
+}
+
+/* ---------- Signal display ---------- */
+function publishEstimate(w, freshPreds){
+  w = w || pickWinner(); freshPreds = freshPreds || {};
+  const c = cfg();
+  const predicted = w.model ? freshPreds[w.model] : null;
+
+  $("prediction").textContent = predicted!==null ? predicted : "—";
+
+  if(w.model){
+    $("winner").textContent=w.model; $("winner").className="green";
+    $("winnerRate").textContent=(w.rate*100).toFixed(1)+"%";
+    $("winnerRate").className = w.rate>=c.MAJOR?"green":(w.rate>=c.MINOR?"amber":"red");
+    const liftPct=((w.rate-0.10)*100).toFixed(1);
+    $("lift").textContent=(liftPct>=0?"+":"")+liftPct+" pp";
+    $("lift").className = w.rate>=c.MAJOR?"green":(w.rate>=c.MINOR?"amber":"red");
   } else {
-    maybePublishEstimate();
+    $("winner").textContent="warming up"; $("winner").className="dim";
+    $("winnerRate").textContent="—"; $("winnerRate").className="dim";
+    $("lift").textContent="—"; $("lift").className="dim";
   }
-}
 
-function trim() {
-  while (digits.length > MAX_HISTORY) digits.shift();
-}
+  const badge=$("signalBadge"); const result=$("result"); const details=$("details");
 
-/* ---------- Analysis (the "5-second" result) ---------- */
-function analyze() {
-  // Recency-weighted frequency: newer ticks count more.
-  const counts = Array(10).fill(0);
-  const n = digits.length;
-  for (let i = 0; i < n; i++) {
-    // weight from 0.5 (oldest) to 1.0 (newest)
-    const w = 0.5 + 0.5 * (i / Math.max(1, n - 1));
-    counts[digits[i]] += w;
-  }
-  const total = counts.reduce((a,b)=>a+b,0) || 1;
-
-  let best = 0;
-  for (let i = 1; i < 10; i++) if (counts[i] > counts[best]) best = i;
-
-  const p = counts[best] / total;           // observed share
-  const baseline = 0.10;                    // uniform expectation
-  // Confidence: how far above uniform + sample size factor (saturates at n=30)
-  const sizeFactor = Math.min(1, n / 30);
-  const lift = Math.max(0, p - baseline) / (1 - baseline); // 0..1
-  const confidence = Math.min(0.99, 0.10 + 0.85 * lift * sizeFactor);
-
-  // Entropy (0 = fully concentrated, 1 = uniform) for transparency
-  let H = 0;
-  for (let i = 0; i < 10; i++) {
-    const pi = counts[i] / total;
-    if (pi > 0) H -= pi * Math.log2(pi);
-  }
-  const entropy = H / Math.log2(10);
-
-  return { best, confidence, entropy, sample: n };
-}
-
-function maybePublishEstimate() {
-  if (digits.length < MIN_SAMPLE_FAST) {
-    const pct = Math.min(100, (digits.length / MIN_SAMPLE_FAST) * 100);
-    $("progressBar").style.width = pct.toFixed(0) + "%";
-    $("details").textContent =
-      digits.length === 0
-        ? "Waiting for first tick..."
-        : `${digits.length}/${MIN_SAMPLE_FAST} ticks for fast estimate...`;
+  if(openTrade){
+    badge.textContent="IN TRADE"; badge.className="badge major";
+    const held = tickCount - openTrade.entryTick;
+    result.textContent = `IN TRADE — ${openTrade.model} → digit ${openTrade.entryDigit} (held ${held} tick${held===1?"":"s"})`;
+    result.className="signal";
+    details.textContent = `Entry rate ${(openTrade.rate*100).toFixed(1)}% · exit on next outcome tick, or if winner rate <${(c.EXIT_RATE*100).toFixed(0)}%, or after ${c.MAX_HOLD} ticks.`;
     return;
   }
 
-  const r = analyze();
-  pendingPrediction = r.best;
-  $("prediction").textContent = r.best;
-  $("confidence").textContent = (r.confidence * 100).toFixed(1) + "%";
+  const sampleOK = w.model && modelStats[w.model].tested >= MIN_TESTED;
+  const rateOK   = w.model && w.rate >= c.ENTRY_RATE;
 
-  const refined = r.sample >= MIN_SAMPLE_REFINED;
-  const tag = refined ? "Refined estimate" : "Fast estimate (≤5s)";
-  $("result").textContent = `${tag}: next digit ≈ ${r.best}`;
-  $("details").textContent =
-    `Sample ${r.sample} · confidence ${(r.confidence*100).toFixed(1)}% · ` +
-    `entropy ${r.entropy.toFixed(2)} (0=concentrated, 1=uniform). ` +
-    (refined ? "Recalculating as new ticks arrive." : "Will refine as more ticks arrive.");
-
-  const pct = Math.min(100, (r.sample / MIN_SAMPLE_REFINED) * 100);
-  $("progressBar").style.width = pct.toFixed(0) + "%";
-
-  if (!refined && performance.now() - scanStartMs >= FAST_RESULT_MS) {
-    fastResultDelivered = true;
+  if(!sampleOK){
+    badge.textContent="COLLECTING"; badge.className="badge hold";
+    result.textContent="Collecting…"; result.className="signal hold";
+    details.textContent = w.model
+      ? `Winner needs ${MIN_TESTED-modelStats[w.model].tested} more scored predictions.`
+      : `Building multi-model sample (${digits.length} ticks).`;
+  } else if(rateOK){
+    const tier = w.rate>=c.MAJOR?"MAJOR":"MINOR";
+    badge.textContent=tier; badge.className = tier==="MAJOR"?"badge major":"badge minor";
+    result.textContent = `${w.model} → digit ${predicted} (rate ${(w.rate*100).toFixed(1)}%)`;
+    result.className="signal";
+    details.textContent =
+      `Ready to enter when stable ≥${c.STABLE_TICKS} ticks. Currently stable ${winnerStability}/${c.STABLE_TICKS}.`;
+  } else {
+    badge.textContent="HOLD"; badge.className="badge hold";
+    result.textContent="HOLD — no model beats random yet";
+    result.className="signal hold";
+    details.textContent = w.model
+      ? `Best "${w.model}" at ${(w.rate*100).toFixed(1)}% (needs ≥${(c.ENTRY_RATE*100).toFixed(0)}%). Normal state.`
+      : `Collecting…`;
   }
-  if (refined) fastResultDelivered = true;
+
+  const pct = w.model ? Math.min(100,(w.rate/c.ENTRY_RATE)*100) : 0;
+  $("progressBar").style.width=pct.toFixed(0)+"%";
+
+  if(w.model){
+    const s=modelStats[w.model];
+    $("matches").textContent=s.hits;
+    $("differs").textContent=s.tested-s.hits;
+    $("accuracy").textContent=s.tested?((s.hits/s.tested)*100).toFixed(1)+"%":"—";
+  }
+  renderLeaderboard();
 }
 
-function deliverFastResult() {
-  if (activeSymbol === null) return;
-  if (digits.length < MIN_SAMPLE_FAST) {
-    $("result").textContent = "Waiting for data…";
-    $("details").textContent =
-      `Only ${digits.length} ticks arrived in 5s. Network may be slow — will estimate as soon as data arrives.`;
-    // give it another window
-    setTimeout(deliverFastResult, 2500);
+/* ---------- ENTRY / EXIT engine ---------- */
+function evaluateEntryExit(w, freshPreds){
+  const c = cfg();
+  w = w || pickWinner(); freshPreds = freshPreds || {};
+
+  const enterBtn = $("enterBtn");
+  const exitBtn  = $("exitBtn");
+
+  // If already in trade, check exit-by-decay / timeout (WIN/LOSS handled in processTick)
+  if(openTrade){
+    exitBtn.disabled=false; enterBtn.disabled=true;
+
+    const held = tickCount - openTrade.entryTick;
+    if(w.model !== openTrade.model || w.rate < c.EXIT_RATE){
+      closeTrade(null,"EDGE_DECAY");
+      return;
+    }
+    if(held >= c.MAX_HOLD){
+      closeTrade(null,"TIMEOUT");
+      return;
+    }
     return;
   }
-  maybePublishEstimate();
-  fastResultDelivered = true;
+
+  exitBtn.disabled=true;
+
+  const sampleOK = w.model && modelStats[w.model].tested >= MIN_TESTED;
+  const rateOK   = w.model && w.rate >= c.ENTRY_RATE;
+  const stableOK = w.model && lastWinnerCandidate === w.model && winnerStability >= c.STABLE_TICKS;
+  const predOK   = w.model && freshPreds[w.model] !== undefined;
+
+  if(sampleOK && rateOK && stableOK && predOK){
+    enterBtn.disabled=false;
+    enterBtn.textContent = `ENTER NOW (${w.model} → ${freshPreds[w.model]})`;
+    // Auto-enter:
+    openTrade = {
+      entryDigit: freshPreds[w.model],
+      model: w.model,
+      rate: w.rate,
+      entryTick: tickCount,
+      enteredAt: Date.now()
+    };
+    $("result").textContent = `ENTRY — ${w.model} → digit ${openTrade.entryDigit} @ ${(w.rate*100).toFixed(1)}%`;
+    $("result").className = "signal entry";
+    $("signalBadge").textContent="ENTER"; $("signalBadge").className="badge major";
+    $("details").textContent = `Trade opened. Will close on next tick outcome, edge decay <${(c.EXIT_RATE*100).toFixed(0)}%, or after ${c.MAX_HOLD} ticks.`;
+  } else {
+    enterBtn.disabled=true;
+    enterBtn.textContent = "ENTER NOW";
+  }
 }
 
-/* ---------- Rendering ---------- */
-function updateDisplay() {
-  $("matches").textContent = matches;
-  $("differs").textContent = differs;
-  const tested = matches + differs;
-  $("accuracy").textContent = tested ? ((matches / tested) * 100).toFixed(1) + "%" : "—";
-}
+function closeTrade(actualDigit, reason){
+  if(!openTrade) return;
+  const t = openTrade;
+  const ticksHeld = Math.max(1, tickCount - t.entryTick);
+  let outcome;
+  if(reason==="WIN" || reason==="LOSS") outcome = reason;
+  else outcome = reason || "MANUAL";
 
-function renderHistory() {
-  const last = digits.slice(-30);
-  const counts = Array(10).fill(0);
-  last.forEach(d => counts[d]++);
-  let hot = 0;
-  for (let i = 1; i < 10; i++) if (counts[i] > counts[hot]) hot = i;
-  $("history").innerHTML = last.map(d =>
-    `<span class="${d === hot ? "hot" : ""}">${d}</span>`
-  ).join("");
-}
-</script>
-</body>
-</html>
+  tradeLog.unshift({
+    entryDigit: t.entryDigit, model: t.model, rate: t.rate,
+    entryTick: t.entryTick, exitTick: tickCount,
+    ticksHeld, outcome, reason, actualDigit
+  });
+  if(tradeLog.length>100) tradeLog.pop();
+
+  if(outcome==="WIN"){
+    tradeStats.wins++;
+    tradeStats.streak = tradeStats.streak>=0 ? tradeStats.streak+1 : 1;
+    tradeStats.bestStreak = Math.max(tradeStats.bestStreak, tradeStats.streak);
+  } else if(outcome==="LOSS"){
+    tradeStats.losses++;
+    tradeStats.streak = tradeStats.streak<=0 ? tradeStats.streak-1 : -1;
+    tradeStats.worstStreak = Math.min(tradeStats.worstStreak, tradeStats.streak);
+  } else {
+    tradeStats.others++;
+  }
+  tradeStats.ticksHeldSum += ticksHeld;
+
+  openTrade = null;
+  $("exitBtn").disabled=true;
+  $("enterBtn").disabled=true;
+  $("enterBtn").textContent="ENTER NOW";
+
+  updateTradeStats();
+  renderTradeLog();
+
+  const result=$("result");
+  if(outcome==="WIN")       { result.textContent="EXIT — WIN ✔";      result.className="signal"; }
+  else if(outcome==="LOSS") { result.textContent="EXIT — LOSS ✘";     result.className="signal hold"; }
+  else if(outcome==="EDGE_DECAY") { result.textContent="EXIT — EDGE DECAY"; result.className="signal hold"; }
+  else if(outcome==="TIMEOUT")    { result.textContent="EXIT — TIMEOUT";    result.className="signal hold"; }
+  else                            { result.textContent="EXIT — MANUAL";     result.className="signal
