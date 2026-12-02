@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Deriv Volatility Scanner</title>
+<title>Deriv Volatility Scanner — Fast</title>
 <style>
 *{box-sizing:border-box}
 body{margin:0;padding:18px;background:#0b1220;color:#e8eef8;font-family:Arial,sans-serif}
@@ -18,167 +18,147 @@ button:disabled{opacity:.5;cursor:not-allowed}
 .stat{background:#17243a;padding:13px;border-radius:10px}
 .stat small{color:#9eacc1}
 .stat strong{display:block;font-size:22px;margin-top:6px}
-.green{color:#55d6a2}
-.red{color:#ff7777}
+.green{color:#55d6a2}.red{color:#ff7777}.amber{color:#ffbf5e}
 #status{overflow-wrap:anywhere;line-height:1.45;margin-bottom:10px}
 .signal{font-size:20px;font-weight:bold;color:#55d6a2}
 .note{font-size:12px;line-height:1.5;color:#9eacc1}
+.bar{height:8px;background:#0d1729;border-radius:4px;overflow:hidden;margin-top:8px}
+.bar>i{display:block;height:100%;background:#55d6a2;width:0%;transition:width .15s ease}
+.hist{display:flex;flex-wrap:wrap;gap:4px;font-family:monospace}
+.hist span{background:#0d1729;padding:2px 6px;border-radius:4px}
+.hist span.hot{background:#55d6a2;color:#07111d;font-weight:bold}
 </style>
 </head>
 <body>
-<h1>Deriv Volatility Scanner</h1>
-<p>Manual market scanner · Live market data</p>
+<h1>Deriv Volatility Scanner — Fast</h1>
+<p>Live market data · First estimate in ≤ 5s · Refined continuously</p>
 
 <div class="panel">
- <div id="status">Not connected. Press Connect to load available markets.</div>
+ <div id="status">Not connected. Press Connect.</div>
  <button id="connectBtn" onclick="connect()">Connect to Deriv</button>
 </div>
 
 <div class="panel">
- <label for="market">Choose a Volatility Index</label>
- <select id="market" disabled>
-  <option value="">Connect first</option>
- </select>
- <button id="scanBtn" onclick="scan()" disabled>SCAN SELECTED INDEX</button>
+ <label for="market">Volatility Index</label>
+ <select id="market" disabled><option value="">Connect first</option></select>
+ <button id="scanBtn" onclick="scan()" disabled>SCAN</button>
  <button onclick="stopScan()" style="background:#ff7777;margin-left:5px">STOP</button>
 </div>
 
 <div class="stats">
  <div class="stat"><small>Last digit</small><strong id="lastDigit">—</strong></div>
- <div class="stat"><small>Estimated digit</small><strong id="prediction">—</strong></div>
+ <div class="stat"><small>Estimated next</small><strong id="prediction">—</strong></div>
+ <div class="stat"><small>Confidence</small><strong id="confidence">—</strong></div>
+ <div class="stat"><small>Sample size</small><strong id="sample">0</strong></div>
  <div class="stat"><small>Matches</small><strong class="green" id="matches">0</strong></div>
  <div class="stat"><small>Differs</small><strong class="red" id="differs">0</strong></div>
- <div class="stat"><small>Ticks received</small><strong id="ticks">0</strong></div>
- <div class="stat"><small>Observed match rate</small><strong id="accuracy">—</strong></div>
+ <div class="stat"><small>Ticks</small><strong id="ticks">0</strong></div>
+ <div class="stat"><small>Match rate</small><strong id="accuracy">—</strong></div>
 </div>
 
 <div class="panel">
- <h3>Scanner result</h3>
+ <h3>Result</h3>
  <div id="result" class="signal">Waiting for scan</div>
- <p id="details">Connect, select an index, and press Scan.</p>
+ <div class="bar"><i id="progressBar"></i></div>
+ <p id="details">Connect, choose an index, press Scan.</p>
 </div>
 
 <div class="panel">
  <h3>Recent digits</h3>
- <div id="history">No ticks received yet.</div>
+ <div id="history" class="hist"><em>No ticks yet.</em></div>
 </div>
 
 <p class="note">
-This scanner only reads public Deriv market data. It does not place trades.
-The estimated digit is based on the most frequent digit in the recent sample.
-It is not a guaranteed prediction or a proven trading advantage. Matches and
-Differs measure the estimate against the next received tick.
+Public Deriv data only · no trading. The estimate is a frequency/recency heuristic
+and is <strong>not</strong> a guaranteed prediction or a proven trading edge. The "matches/differs"
+counter is a sanity check, not evidence of profitability.
 </p>
 
 <script>
 "use strict";
 
 const ENDPOINT = "wss://api.derivws.com/trading/v1/options/ws/public";
+const FAST_RESULT_MS = 5000;   // deliver first estimate at or before 5s
+const MAX_HISTORY   = 200;
+const MIN_SAMPLE_FAST = 5;     // relax: 5 ticks is enough for a fast estimate
+const MIN_SAMPLE_REFINED = 30; // mark refined once we have this many
 
 let socket = null;
 let markets = [];
 let activeSymbol = null;
 let activeSubscriptionId = null;
+
 let digits = [];
 let pendingPrediction = null;
-let matches = 0;
-let differs = 0;
-let tickCount = 0;
+let matches = 0, differs = 0, tickCount = 0;
 let requestTimer = null;
 
-const $ = id => document.getElementById(id);
+let scanStartMs = 0;
+let fastTimer = null;
+let fastResultDelivered = false;
+let reconnectAttempts = 0;
+let wantConnected = false;
 
-function setStatus(message) {
-  $("status").textContent = message;
-}
+const $ = id => document.getElementById(id);
+const setStatus = m => { $("status").textContent = m; };
 
 function sendRequest(payload) {
-  if (!socket || socket.readyState !== WebSocket.OPEN) {
-    setStatus("Not connected. Press Connect to Deriv.");
-    return false;
-  }
+  if (!socket || socket.readyState !== WebSocket.OPEN) return false;
   socket.send(JSON.stringify(payload));
   return true;
 }
 
+/* ---------- Connection ---------- */
 function connect() {
+  wantConnected = true;
   if (socket && socket.readyState === WebSocket.OPEN) {
-    setStatus("Already connected. Choose an index and press Scan.");
-    requestMarkets();
-    return;
+    requestMarkets(); return;
   }
-
-  if (socket && socket.readyState === WebSocket.CONNECTING) {
-    setStatus("Connection is still being established...");
-    return;
-  }
+  if (socket && socket.readyState === WebSocket.CONNECTING) return;
 
   $("connectBtn").disabled = true;
-  $("market").disabled = true;
-  $("scanBtn").disabled = true;
-  setStatus("Connecting to Deriv public market data...");
+  setStatus("Connecting...");
 
-  try {
-    socket = new WebSocket(ENDPOINT);
-  } catch (error) {
-    setStatus("Could not create connection: " + error.message);
-    $("connectBtn").disabled = false;
-    return;
-  }
+  try { socket = new WebSocket(ENDPOINT); }
+  catch (e) { setStatus("Cannot create socket: " + e.message); $("connectBtn").disabled = false; return; }
 
   socket.onopen = () => {
-    setStatus("Connected. Requesting available markets...");
+    reconnectAttempts = 0;
+    setStatus("Connected. Loading markets...");
     requestMarkets();
   };
 
-  socket.onmessage = event => {
-    let message;
-    try {
-      message = JSON.parse(event.data);
-    } catch (error) {
-      setStatus("Received an unreadable response from Deriv.");
+  socket.onmessage = ev => {
+    let msg; try { msg = JSON.parse(ev.data); }
+    catch { return; }
+
+    if (msg.error) {
+      setStatus("Deriv error: " + (msg.error.message || "unknown"));
+      if (msg.req_id === 1) $("connectBtn").disabled = false;
       return;
     }
-
-    if (message.error) {
-      const description = message.error.message || "Unknown API error";
-      setStatus("Deriv API error: " + description);
-      if (message.req_id === 1) {
-        $("connectBtn").disabled = false;
-      }
-      return;
-    }
-
-    if (message.msg_type === "active_symbols") {
-      handleActiveSymbols(message);
-      return;
-    }
-
-    if (message.msg_type === "tick") {
-      processTick(message.tick);
-      return;
-    }
-
-    // Useful diagnostic for unexpected responses while debugging.
-    if (message.msg_type) {
-      console.debug("Deriv response:", message);
-    }
+    if (msg.msg_type === "active_symbols") return handleActiveSymbols(msg);
+    if (msg.msg_type === "tick") return processTick(msg.tick);
+    if (msg.msg_type === "history") return seedHistory(msg.history);
   };
 
-  socket.onerror = () => {
-    setStatus("WebSocket connection error. Check your internet and try again.");
-    $("connectBtn").disabled = false;
-  };
+  socket.onerror = () => setStatus("Socket error. Retrying soon...");
 
-  socket.onclose = event => {
-    clearTimeout(requestTimer);
-    setStatus("Connection closed" + (event.reason ? ": " + event.reason : ".") +
-      " Press Connect to reconnect.");
+  socket.onclose = () => {
+    clearTimeout(requestTimer); clearTimeout(fastTimer);
     $("connectBtn").disabled = false;
     $("scanBtn").disabled = true;
     $("market").disabled = true;
-    activeSymbol = null;
-    activeSubscriptionId = null;
+    activeSymbol = null; activeSubscriptionId = null;
+
+    if (wantConnected && reconnectAttempts < 5) {
+      reconnectAttempts++;
+      const delay = Math.min(8000, 800 * 2 ** reconnectAttempts);
+      setStatus(`Disconnected. Reconnecting in ${(delay/1000).toFixed(1)}s...`);
+      setTimeout(connect, delay);
+    } else {
+      setStatus("Disconnected.");
+    }
   };
 }
 
@@ -186,228 +166,267 @@ function requestMarkets() {
   markets = [];
   $("market").disabled = true;
   $("scanBtn").disabled = true;
-  $("market").innerHTML = '<option value="">Loading Volatility indices...</option>';
-
+  $("market").innerHTML = '<option value="">Loading...</option>';
   if (!sendRequest({ active_symbols: "brief", req_id: 1 })) return;
 
   clearTimeout(requestTimer);
   requestTimer = setTimeout(() => {
     if (markets.length === 0) {
-      setStatus("Deriv connected, but the market list did not arrive. Try reconnecting. Check the browser console for details.");
-      $("market").innerHTML = '<option value="">Market request timed out — retry Connect</option>';
+      setStatus("Market list timed out. Try Connect again.");
       $("connectBtn").disabled = false;
     }
   }, 12000);
 }
 
-function handleActiveSymbols(message) {
+function handleActiveSymbols(msg) {
   clearTimeout(requestTimer);
+  const all = Array.isArray(msg.active_symbols) ? msg.active_symbols : [];
 
-  const allSymbols = Array.isArray(message.active_symbols)
-    ? message.active_symbols
-    : [];
-
-  // New API field names are underlying_symbol and underlying_symbol_name.
-  // Older field names are retained as fallbacks for compatibility.
-  markets = allSymbols.filter(item => {
-    const symbol = String(item.underlying_symbol || item.symbol || "");
-    const name = String(
-      item.underlying_symbol_name || item.display_name || ""
-    );
-    const searchable = (name + " " + symbol + " " +
-      String(item.submarket || "") + " " +
-      String(item.market || "")).toLowerCase();
-
+  markets = all.filter(it => {
+    const sym  = String(it.underlying_symbol || it.symbol || "");
+    const name = String(it.underlying_symbol_name || it.display_name || "");
+    const searchable = `${name} ${sym} ${it.submarket||""} ${it.market||""}`.toLowerCase();
     return searchable.includes("volatility") ||
-      /^1hz(10|15|25|30|50|75|90|100|150|200|250|300|400|500)v$/i.test(symbol) ||
-      /^r_(10|25|50|75|100)$/i.test(symbol);
+      /^1hz(10|15|25|30|50|75|90|100|150|200|250|300|400|500)v$/i.test(sym) ||
+      /^r_(10|25|50|75|100)$/i.test(sym);
   });
 
   const select = $("market");
   select.innerHTML = "";
-
-  if (markets.length === 0) {
+  if (!markets.length) {
     select.innerHTML = '<option value="">No Volatility indices found</option>';
-    setStatus(
-      "Received " + allSymbols.length +
-      " active symbols, but none matched the Volatility filter. " +
-      "Open browser console and inspect the Deriv response."
-    );
-    console.warn("Deriv active_symbols response:", message);
+    setStatus(`Got ${all.length} symbols, 0 matched.`);
     $("connectBtn").disabled = false;
     return;
   }
-
-  // Sort by display name to make the list easier to navigate.
-  markets.sort((a, b) => {
-    const aName = a.underlying_symbol_name || a.display_name || a.underlying_symbol || a.symbol || "";
-    const bName = b.underlying_symbol_name || b.display_name || b.underlying_symbol || b.symbol || "";
-    return aName.localeCompare(bName, undefined, { numeric: true });
+  markets.sort((a,b) => {
+    const an = a.underlying_symbol_name || a.display_name || a.underlying_symbol || "";
+    const bn = b.underlying_symbol_name || b.display_name || b.underlying_symbol || "";
+    return an.localeCompare(bn, undefined, { numeric:true });
   });
-
-  markets.forEach(item => {
-    const symbol = item.underlying_symbol || item.symbol;
-    const name = item.underlying_symbol_name || item.display_name || symbol;
-    if (!symbol) return;
-
-    const option = document.createElement("option");
-    option.value = symbol;
-    option.textContent = name + " (" + symbol + ")";
-    select.appendChild(option);
+  markets.forEach(it => {
+    const sym  = it.underlying_symbol || it.symbol;
+    const name = it.underlying_symbol_name || it.display_name || sym;
+    if (!sym) return;
+    const o = document.createElement("option");
+    o.value = sym; o.textContent = `${name} (${sym})`;
+    select.appendChild(o);
   });
-
   select.disabled = false;
   $("scanBtn").disabled = false;
   $("connectBtn").disabled = false;
-  setStatus("Connected. Received " + allSymbols.length +
-    " active symbols and found " + select.options.length +
-    " Volatility indices. Select one and press Scan.");
+  setStatus(`Connected. ${markets.length} Volatility indices available.`);
+}
+
+/* ---------- Scan lifecycle ---------- */
+function resetScanState() {
+  digits = [];
+  pendingPrediction = null;
+  matches = 0; differs = 0; tickCount = 0;
+  fastResultDelivered = false;
+  scanStartMs = performance.now();
+  updateDisplay();
+  $("lastDigit").textContent = "—";
+  $("prediction").textContent = "—";
+  $("confidence").textContent = "—";
+  $("sample").textContent = "0";
+  $("progressBar").style.width = "0%";
 }
 
 function scan() {
-  if (!socket || socket.readyState !== WebSocket.OPEN) {
-    setStatus("Connect to Deriv first.");
-    return;
-  }
-
+  if (!socket || socket.readyState !== WebSocket.OPEN) { setStatus("Connect first."); return; }
   const symbol = $("market").value;
-  if (!symbol) {
-    setStatus("Please select an index.");
-    return;
-  }
+  if (!symbol) { setStatus("Pick an index."); return; }
 
-  // Cancel only the previous tick subscription, if Deriv supplied its ID.
-  if (activeSubscriptionId) {
-    sendRequest({ forget: activeSubscriptionId });
-  } else if (activeSymbol) {
-    sendRequest({ forget_all: "ticks" });
-  }
+  if (activeSubscriptionId) sendRequest({ forget: activeSubscriptionId });
+  else if (activeSymbol)    sendRequest({ forget_all: "ticks" });
 
   activeSymbol = symbol;
   activeSubscriptionId = null;
-  digits = [];
-  pendingPrediction = null;
-  matches = 0;
-  differs = 0;
-  tickCount = 0;
-  updateDisplay();
+  resetScanState();
 
-  $("lastDigit").textContent = "—";
-  $("prediction").textContent = "—";
-  $("result").textContent = "Collecting live ticks...";
-  $("details").textContent = "Gathering 30 ticks before calculating an estimate.";
-  $("history").textContent = "Waiting for ticks...";
-  setStatus("Subscribing to " + symbol + "...");
+  $("result").textContent = "Collecting ticks...";
+  $("details").textContent = "Fetching recent history for instant context...";
+  setStatus("Scanning " + symbol);
 
-  sendRequest({
-    ticks: symbol,
-    subscribe: 1,
-    req_id: 2
+  // Seed with history to have data immediately (usually <300ms).
+  sendRequest({ ticks_history: symbol, count: 60, end: "latest", style: "ticks", req_id: 2 });
+
+  // Subscribe live ticks.
+  sendRequest({ ticks: symbol, subscribe: 1, req_id: 3 });
+
+  // Hard 5s deadline: deliver fast result using whatever we have.
+  clearTimeout(fastTimer);
+  fastTimer = setTimeout(deliverFastResult, FAST_RESULT_MS);
+}
+
+function seedHistory(h) {
+  if (!Array.isArray(h) || !h.length) return;
+  const market = markets.find(m => (m.underlying_symbol || m.symbol) === activeSymbol);
+  const pip = market ? (market.pip_size ?? market.pip) : null;
+
+  h.forEach(t => {
+    const d = getLastDigit(t.quote, pip);
+    if (d !== null) digits.push(d);
   });
+  trim();
+  $("details").textContent = `Loaded ${digits.length} historical ticks. Waiting for live tick...`;
+  $("sample").textContent = digits.length;
+  maybePublishEstimate();
 }
 
 function stopScan() {
+  clearTimeout(fastTimer);
+  wantConnected = false; // do not auto-reconnect from stop
   if (socket && socket.readyState === WebSocket.OPEN) {
-    if (activeSubscriptionId) {
-      sendRequest({ forget: activeSubscriptionId });
-    } else {
-      sendRequest({ forget_all: "ticks" });
-    }
+    if (activeSubscriptionId) sendRequest({ forget: activeSubscriptionId });
+    else sendRequest({ forget_all: "ticks" });
   }
-
-  activeSymbol = null;
-  activeSubscriptionId = null;
-  pendingPrediction = null;
-  setStatus("Scan stopped. You can select another index.");
-  $("result").textContent = "Scan stopped";
-  $("details").textContent = "Press Scan to start again.";
+  activeSymbol = null; activeSubscriptionId = null;
+  setStatus("Scan stopped.");
+  $("result").textContent = "Stopped";
+  $("details").textContent = "Press Scan to run again.";
 }
 
+/* ---------- Tick handling ---------- */
 function getLastDigit(quote, pipSize) {
-  // Use the market's pip_size to preserve the correct displayed decimal place.
-  const decimals = Number.isInteger(Number(pipSize))
-    ? Math.max(0, Math.min(10, Number(pipSize)))
-    : null;
-
-  let formatted;
-  if (decimals !== null) {
-    formatted = Number(quote).toFixed(decimals);
-  } else {
-    formatted = String(quote);
-  }
-
-  const decimalDigits = formatted.replace(/[^0-9]/g, "");
-  return decimalDigits.length ? Number(decimalDigits.slice(-1)) : null;
-}
-
-function calculatePrediction() {
-  const counts = Array(10).fill(0);
-  digits.forEach(digit => counts[digit]++);
-
-  let bestDigit = 0;
-  for (let i = 1; i < 10; i++) {
-    if (counts[i] > counts[bestDigit]) bestDigit = i;
-  }
-  return bestDigit;
+  const dec = Number.isInteger(Number(pipSize)) ? Math.max(0, Math.min(10, Number(pipSize))) : null;
+  const s = dec !== null ? Number(quote).toFixed(dec) : String(quote);
+  const d = s.replace(/[^0-9]/g, "");
+  return d.length ? Number(d.slice(-1)) : null;
 }
 
 function processTick(tick) {
   if (!tick || tick.symbol !== activeSymbol) return;
+  if (tick.subscription?.id) activeSubscriptionId = tick.subscription.id;
 
-  if (tick.subscription && tick.subscription.id) {
-    activeSubscriptionId = tick.subscription.id;
-  }
-
-  const selectedMarket = markets.find(item =>
-    (item.underlying_symbol || item.symbol) === activeSymbol
-  );
-  const digit = getLastDigit(
-    tick.quote,
-    selectedMarket ? selectedMarket.pip_size || selectedMarket.pip : null
-  );
-
+  const market = markets.find(m => (m.underlying_symbol || m.symbol) === activeSymbol);
+  const digit = getLastDigit(tick.quote, market ? (market.pip_size ?? market.pip) : null);
   if (digit === null) return;
 
   tickCount++;
-
   if (pendingPrediction !== null) {
-    if (digit === pendingPrediction) matches++;
-    else differs++;
+    (digit === pendingPrediction) ? matches++ : differs++;
     pendingPrediction = null;
   }
 
   digits.push(digit);
-  if (digits.length > 100) digits.shift();
-
+  trim();
   $("lastDigit").textContent = digit;
   $("ticks").textContent = tickCount;
-
-  if (digits.length >= 30) {
-    const estimate = calculatePrediction();
-    pendingPrediction = estimate;
-    $("prediction").textContent = estimate;
-    $("result").textContent = "Estimated next digit: " + estimate;
-    $("details").textContent =
-      "Based on the most frequent digit in the recent sample. " +
-      "This is a frequency estimate, not a guarantee.";
-  } else {
-    $("prediction").textContent = "—";
-    $("result").textContent = "Collecting sample...";
-    $("details").textContent = digits.length + " of 30 ticks collected.";
-  }
-
-  $("history").textContent = digits.slice(-30).join(" · ");
+  $("sample").textContent = digits.length;
   updateDisplay();
+  renderHistory();
+
+  // First result must not wait for the 5s timer if data arrives early:
+  if (!fastResultDelivered && performance.now() - scanStartMs <= FAST_RESULT_MS) {
+    maybePublishEstimate();
+  } else {
+    maybePublishEstimate();
+  }
 }
 
+function trim() {
+  while (digits.length > MAX_HISTORY) digits.shift();
+}
+
+/* ---------- Analysis (the "5-second" result) ---------- */
+function analyze() {
+  // Recency-weighted frequency: newer ticks count more.
+  const counts = Array(10).fill(0);
+  const n = digits.length;
+  for (let i = 0; i < n; i++) {
+    // weight from 0.5 (oldest) to 1.0 (newest)
+    const w = 0.5 + 0.5 * (i / Math.max(1, n - 1));
+    counts[digits[i]] += w;
+  }
+  const total = counts.reduce((a,b)=>a+b,0) || 1;
+
+  let best = 0;
+  for (let i = 1; i < 10; i++) if (counts[i] > counts[best]) best = i;
+
+  const p = counts[best] / total;           // observed share
+  const baseline = 0.10;                    // uniform expectation
+  // Confidence: how far above uniform + sample size factor (saturates at n=30)
+  const sizeFactor = Math.min(1, n / 30);
+  const lift = Math.max(0, p - baseline) / (1 - baseline); // 0..1
+  const confidence = Math.min(0.99, 0.10 + 0.85 * lift * sizeFactor);
+
+  // Entropy (0 = fully concentrated, 1 = uniform) for transparency
+  let H = 0;
+  for (let i = 0; i < 10; i++) {
+    const pi = counts[i] / total;
+    if (pi > 0) H -= pi * Math.log2(pi);
+  }
+  const entropy = H / Math.log2(10);
+
+  return { best, confidence, entropy, sample: n };
+}
+
+function maybePublishEstimate() {
+  if (digits.length < MIN_SAMPLE_FAST) {
+    const pct = Math.min(100, (digits.length / MIN_SAMPLE_FAST) * 100);
+    $("progressBar").style.width = pct.toFixed(0) + "%";
+    $("details").textContent =
+      digits.length === 0
+        ? "Waiting for first tick..."
+        : `${digits.length}/${MIN_SAMPLE_FAST} ticks for fast estimate...`;
+    return;
+  }
+
+  const r = analyze();
+  pendingPrediction = r.best;
+  $("prediction").textContent = r.best;
+  $("confidence").textContent = (r.confidence * 100).toFixed(1) + "%";
+
+  const refined = r.sample >= MIN_SAMPLE_REFINED;
+  const tag = refined ? "Refined estimate" : "Fast estimate (≤5s)";
+  $("result").textContent = `${tag}: next digit ≈ ${r.best}`;
+  $("details").textContent =
+    `Sample ${r.sample} · confidence ${(r.confidence*100).toFixed(1)}% · ` +
+    `entropy ${r.entropy.toFixed(2)} (0=concentrated, 1=uniform). ` +
+    (refined ? "Recalculating as new ticks arrive." : "Will refine as more ticks arrive.");
+
+  const pct = Math.min(100, (r.sample / MIN_SAMPLE_REFINED) * 100);
+  $("progressBar").style.width = pct.toFixed(0) + "%";
+
+  if (!refined && performance.now() - scanStartMs >= FAST_RESULT_MS) {
+    fastResultDelivered = true;
+  }
+  if (refined) fastResultDelivered = true;
+}
+
+function deliverFastResult() {
+  if (activeSymbol === null) return;
+  if (digits.length < MIN_SAMPLE_FAST) {
+    $("result").textContent = "Waiting for data…";
+    $("details").textContent =
+      `Only ${digits.length} ticks arrived in 5s. Network may be slow — will estimate as soon as data arrives.`;
+    // give it another window
+    setTimeout(deliverFastResult, 2500);
+    return;
+  }
+  maybePublishEstimate();
+  fastResultDelivered = true;
+}
+
+/* ---------- Rendering ---------- */
 function updateDisplay() {
   $("matches").textContent = matches;
   $("differs").textContent = differs;
-
   const tested = matches + differs;
-  $("accuracy").textContent = tested
-    ? ((matches / tested) * 100).toFixed(1) + "%"
-    : "—";
+  $("accuracy").textContent = tested ? ((matches / tested) * 100).toFixed(1) + "%" : "—";
+}
+
+function renderHistory() {
+  const last = digits.slice(-30);
+  const counts = Array(10).fill(0);
+  last.forEach(d => counts[d]++);
+  let hot = 0;
+  for (let i = 1; i < 10; i++) if (counts[i] > counts[hot]) hot = i;
+  $("history").innerHTML = last.map(d =>
+    `<span class="${d === hot ? "hot" : ""}">${d}</span>`
+  ).join("");
 }
 </script>
 </body>
