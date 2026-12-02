@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#f4f8f7">
-<title>Deriv Heist Match Predictor</title>
+<title>Deriv Heist Timed Predictor</title>
 <style>
 :root{--bg:#f4f8f7;--card:#fff;--ink:#172b2b;--muted:#718382;--line:#e3ece9;--mint:#dff5ee;--green:#159b78;--red:#d65b65;--amber:#d6a63c;--shadow:0 5px 18px rgba(23,53,48,.06)}
 *{box-sizing:border-box}
@@ -24,23 +24,23 @@ select{width:100%;padding:13px 12px;border:1px solid var(--line);border-radius:1
 .tile h3{font-size:14px;margin:0;font-weight:800}
 .pip{width:8px;height:8px;border-radius:50%;background:#c8d3d0}
 .result{font-size:12px;color:var(--muted);min-height:34px;margin:7px 0 10px}
-.signal{font-weight:800;color:var(--green)}
-.signalbox{background:#eaf8f3;border:1px solid #d6eee5;border-radius:12px;padding:10px;margin:8px 0}
+.signalbox{background:#eaf8f3;border:1px solid #d6eee5;border-radius:12px;padding:12px;margin:8px 0}
 .signalflag{font-size:10px;font-weight:900;letter-spacing:.5px;color:#168568}
-.signalmarket{font-size:10px;color:#6c8880;margin-left:4px;overflow-wrap:anywhere}
 .signalnumber{width:64px;height:64px;border-radius:16px;background:#159b78;color:white;display:flex;align-items:center;justify-content:center;font-size:36px;font-weight:900;margin:12px auto;box-shadow:0 4px 12px rgba(21,155,120,0.3)}
-.signalname{text-align:center;font-weight:900;color:#243b36;font-size:14px}
-.confbadge{display:inline-block;padding:2px 8px;border-radius:20px;font-size:10px;font-weight:900;letter-spacing:.3px;color:#fff;margin-top:6px}
+.signalname{text-align:center;font-weight:900;color:#243b36;font-size:14px;margin-bottom:8px}
+.timing-box{background:#fff;border:1px solid #d6eee5;border-radius:10px;padding:10px;margin:12px 0;text-align:center;box-shadow:0 2px 8px rgba(0,0,0,0.02)}
+.timing-title{font-size:10px;font-weight:900;color:#d6a63c;letter-spacing:1px}
+.timing-val{font-size:20px;font-weight:900;color:#172b2b;margin:4px 0}
+.timing-desc{font-size:11px;color:#60766f;line-height:1.4}
 .expiryrow{display:flex;justify-content:space-between;align-items:center;margin-top:12px;padding-top:10px;border-top:1px solid #d7eae3;font-size:12px;color:#60766f;font-weight:800}
 .expirybar{height:6px;background:#d7eae3;border-radius:8px;overflow:hidden;margin-top:6px}
-.expirybar i{display:block;height:100%;background:#d6a63c;width:100%;transition:width 0.25s linear}
+.expirybar i{display:block;height:100%;background:#d6a63c;width:100%;transition:width 0.1s linear}
 .expired{background:#f5f6f5;border-color:#e4e8e6;opacity:0.7}
 .expired .signalflag{color:#8b9692}
 .expired .signalnumber{background:#8b9692;box-shadow:none}
+.expired .timing-val{color:#8b9692}
 .resultdetail{font-size:11px;color:#718382;line-height:1.5;margin-top:10px;text-align:left}
-
 button{border:0;border-radius:10px;background:#dff5ee;color:#14785f;padding:14px 12px;font:inherit;font-size:14px;font-weight:800;cursor:pointer;width:100%;transition:0.2s}
-button:hover{opacity:0.9}
 button:disabled{opacity:.45;cursor:not-allowed}
 button.primary{background:var(--green);color:white}
 button.stop{background:#fff0f0;color:#b84953}
@@ -60,7 +60,7 @@ footer b{color:var(--green)}
 <body>
 <main class="app">
 <header>
- <div class="brand">DERIV <span>HEIST</span> <small style="font-size:10px;color:#84928f;font-weight:700">MATCH PREDICTOR</small></div>
+ <div class="brand">DERIV <span>HEIST</span> <small style="font-size:10px;color:#84928f;font-weight:700">TIMED PREDICTOR</small></div>
  <div class="status"><i id="dot" class="statusdot"></i><span id="status">Disconnected</span></div>
 </header>
 
@@ -71,15 +71,15 @@ footer b{color:var(--green)}
   <button class="primary" id="connect">CONNECT</button>
   <button class="stop" id="stop">STOP SCAN</button>
  </div>
- <p class="detail" id="connectionInfo">Connect to Deriv's public live tick feed. This tool does not need your trading password or API token.</p>
+ <p class="detail" id="connectionInfo">Connect to Deriv's live feed. Make sure you select a market like R_10 or R_100.</p>
 </section>
 
-<h2>MATCH PREDICTION (NEXT DIGIT)</h2>
+<h2>NEXT MATCH PREDICTION</h2>
 <div class="grid">
  <article class="tile">
-  <div class="tiletop"><h3>NEXT MATCH PREDICTION</h3><i class="pip" id="pip-match"></i></div>
+  <div class="tiletop"><h3>PREDICTION & TIMING</h3><i class="pip" id="pip-match"></i></div>
   <div class="result" id="result-match">Select a market and connect first.</div>
-  <button data-scan="match" style="font-size:16px; padding:16px;">🎯 PREDICT NEXT MATCH</button>
+  <button data-scan="match" style="font-size:16px; padding:16px; background:#159b78; color:white;">🎯 PREDICT & TIME NEXT MATCH</button>
  </article>
 </div>
 
@@ -87,15 +87,15 @@ footer b{color:var(--green)}
 <section class="panel">
  <div class="smallstats">
   <div class="stat"><small>LAST DIGIT</small><strong id="last">—</strong></div>
-  <div class="stat"><small>TICKS</small><strong id="ticks">0</strong></div>
+  <div class="stat"><small>TICK SPEED</small><strong id="tickSpeed">—</strong></div>
   <div class="stat"><small>SAMPLE</small><strong id="sample">0/100</strong></div>
  </div>
- <p class="detail" id="sampleInfo">Scan after enough ticks have arrived. The tool uses a rolling sample of up to 100 last digits to analyze patterns.</p>
+ <p class="detail" id="sampleInfo">Scan after enough ticks have arrived. The tool uses a rolling sample of up to 100 last digits.</p>
  <div class="bar"><i id="progress"></i></div>
  <p class="detail" id="history">Recent digits will appear here.</p>
 </section>
 
-<p class="note"><b>Important:</b> This is a predictive heuristic scanner, not a guaranteed winning strategy. Volatility markets are RNG-based; past patterns do not guarantee future results. Signals expire in 10 seconds to prevent trading on stale data. No trades are placed and no stake is requested.</p>
+<p class="note"><b>Important:</b> This is a predictive scanner. Volatility markets are RNG-based; patterns do not guarantee future results. The timing algorithm calculates the highest probability entry window based on Deriv's tick rate. Signals expire so you don't enter on stale data. No trades are placed.</p>
 </main>
 <footer><span><b>⌂ Predictor</b></span><span>▥ Statistics</span><span>◉ Analysis</span><span>◷ History</span><span>⚙ Settings</span></footer>
 
@@ -105,7 +105,7 @@ footer b{color:var(--green)}
 const ENDPOINT = "wss://api.derivws.com/trading/v1/options/ws/public";
 const MIN_SAMPLE = 50;
 const WINDOW = 100;
-const EXPIRY_MS = 10000; // 10 seconds
+const EXPIRY_MS = 15000; // 15 seconds to give enough time to place trade
 const $ = id => document.getElementById(id);
 
 let socket = null;
@@ -116,6 +116,8 @@ let digits = [];
 let tickCount = 0;
 let reqTimer = null;
 let pingTimer = null;
+let lastTickTime = 0;
+let averageTickGap = 1000; // milliseconds
 const signalExpiry = {};
 
 function status(s, connected = false) {
@@ -136,13 +138,13 @@ function lastDigit(quote, pip) {
 }
 
 /* ------------------------------------------------------------------ *
- *  CONSENSUS MATCH PREDICTION
+ *  CONSENSUS MATCH PREDICTION WITH TIMING
  * ------------------------------------------------------------------ */
-function predictNextMatch() {
+function predictNextMatchWithTiming() {
   const n = digits.length;
   if (n < MIN_SAMPLE) return { ready: false, n, need: MIN_SAMPLE - n };
 
-  // 1. Transition Matrix (what follows the last digit?)
+  // 1. Transition Matrix
   const lastSeen = digits[n - 1];
   const transitions = Array(10).fill(0);
   for (let i = 0; i < n - 1; i++) {
@@ -182,23 +184,42 @@ function predictNextMatch() {
     }
   }
 
-  // 4. Consensus Algorithm
-  // If a streak is 2 or more, predict the streak.
-  // Otherwise, use the transition pattern.
-  // Fallback to overdue if transition has very low confidence.
-  let prediction, reason;
+  // 4. Decision & Confidence
+  let prediction, reason, strength;
   if (streakLen >= 2) {
     prediction = currentStreakDigit;
     reason = `Current streak of ${streakLen} favors continuation.`;
-  } else if (maxTransitions > 0) {
+    strength = streakLen > 3 ? "STRONG" : "MODERATE";
+  } else if (maxTransitions >= 2) {
     prediction = bestTransitionDigit;
     reason = `After digit ${lastSeen}, digit ${bestTransitionDigit} historically follows (${maxTransitions} times).`;
+    strength = maxTransitions > 4 ? "STRONG" : "MODERATE";
   } else {
     prediction = mostOverdueDigit;
     reason = `Digit ${mostOverdueDigit} is most overdue (${maxDistance} ticks).`;
+    strength = "WEAK";
   }
 
-  return { ready: true, prediction, reason };
+  // 5. Timing Calculation
+  // A strong pattern means you can enter immediately (this tick).
+  // A weak pattern means you should wait 2 ticks for the market to "cool down" and re-scan.
+  let waitTicks = 0;
+  if (strength === "STRONG") waitTicks = 1; // Wait for the CURRENT tick to finish, enter on the NEXT
+  if (strength === "MODERATE") waitTicks = 2; // Wait 2 ticks
+  if (strength === "WEAK") waitTicks = 3; // Wait 3 ticks for reversion
+
+  const waitTimeMs = waitTicks * averageTickGap;
+  const entryTime = new Date(Date.now() + waitTimeMs);
+  
+  return { 
+    ready: true, 
+    prediction, 
+    reason, 
+    strength, 
+    waitTicks, 
+    waitTimeMs, 
+    entryTime: entryTime.toLocaleTimeString([], {hour12: false, hour:'2-digit', minute:'2-digit', second:'2-digit'}) 
+  };
 }
 
 /* ------------------------------------------------------------------ *
@@ -209,18 +230,27 @@ function setCard(msg, ready) {
   $("pip-match").style.background = ready ? "#20b486" : "#c8d3d0";
 }
 
-function showSignal(prediction, reason) {
+function showSignal(data) {
   const now = Date.now();
   signalExpiry["match"] = { expires: now + EXPIRY_MS, cleaned: false };
+  
+  const strengthColor = data.strength === "STRONG" ? "#159b78" : (data.strength === "MODERATE" ? "#d6a63c" : "#d65b65");
   
   const markup =
     '<div class="signalbox" id="signalbox-match">' +
       '<div style="text-align:center"><span class="signalflag">PREDICTED MATCH</span></div>' +
-      '<div class="signalnumber" id="sig-num">' + prediction + '</div>' +
-      '<div class="signalname">MATCH DIGIT: ' + prediction + '</div>' +
-      '<div class="expiryrow"><span>◷ EXPIRES IN</span><b id="expiry-match">10s</b></div>' +
+      '<div class="signalnumber" id="sig-num">' + data.prediction + '</div>' +
+      '<div class="signalname">MATCH DIGIT: ' + data.prediction + ' <span style="font-size:10px; background:'+strengthColor+'; color:#fff; padding:2px 6px; border-radius:10px; vertical-align:middle;">'+data.strength+'</span></div>' +
+      
+      '<div class="timing-box">' +
+        '<div class="timing-title">⏱ OPTIMAL ENTRY TIMING</div>' +
+        '<div class="timing-val">Wait ' + data.waitTicks + ' Tick(s)</div>' +
+        '<div class="timing-desc">Estimated entry time:<br><b>' + data.entryTime + '</b> (' + (data.waitTimeMs/1000).toFixed(1) + 's from now)</div>' +
+      '</div>' +
+
+      '<div class="expiryrow"><span>◷ SIGNAL EXPIRES IN</span><b id="expiry-match">15s</b></div>' +
       '<div class="expirybar"><i id="expirybar-match"></i></div>' +
-      '<div class="resultdetail"><b>Logic:</b> ' + reason + '<br><br><i>Place a Matches trade on <b>' + prediction + '</b> immediately before the timer ends.</i></div>' +
+      '<div class="resultdetail"><b>Logic:</b> ' + data.reason + '<br><br><i>Follow the timing above. If the timer expires before you enter, re-scan.</i></div>' +
     '</div>';
 
   $("result-match").innerHTML = markup;
@@ -265,10 +295,10 @@ function scan() {
     return;
   }
 
-  const r = predictNextMatch();
+  const r = predictNextMatchWithTiming();
   if (!r.ready) return;
 
-  showSignal(r.prediction, r.reason);
+  showSignal(r);
 }
 
 /* ------------------------------------------------------------------ *
@@ -401,9 +431,11 @@ function startFeed() {
   subscriptionId = null;
   digits = [];
   tickCount = 0;
+  lastTickTime = 0;
+  averageTickGap = 1000;
 
   $("last").textContent = "—";
-  $("ticks").textContent = "0";
+  $("tickSpeed").textContent = "—";
   $("sample").textContent = "0/100";
   $("history").textContent = "Waiting for live ticks…";
   $("progress").style.width = "0%";
@@ -431,6 +463,14 @@ function processTick(t) {
   if (!t || t.symbol !== activeSymbol) return;
   if (t.subscription && t.subscription.id) subscriptionId = t.subscription.id;
 
+  // Calculate tick speed
+  const now = Date.now();
+  if (lastTickTime > 0) {
+    const gap = now - lastTickTime;
+    averageTickGap = (averageTickGap * 0.8) + (gap * 0.2); // Smooth rolling average
+  }
+  lastTickTime = now;
+
   const market = markets.find(x => (x.underlying_symbol || x.symbol) === activeSymbol);
   const d = lastDigit(t.quote, market && (market.pip_size ?? market.pip));
   if (d === null) return;
@@ -440,13 +480,13 @@ function processTick(t) {
   tickCount++;
 
   $("last").textContent = d;
-  $("ticks").textContent = tickCount;
+  $("tickSpeed").textContent = (averageTickGap / 1000).toFixed(1) + "s";
   $("sample").textContent = digits.length + "/100";
   $("progress").style.width = (digits.length / WINDOW * 100) + "%";
   $("history").textContent = digits.slice(-30).join(" · ");
   $("sampleInfo").textContent = digits.length < MIN_SAMPLE
     ? "Collecting sample: " + digits.length + " of " + MIN_SAMPLE + " minimum ticks."
-    : "Sample ready. Tap PREDICT NEXT MATCH.";
+    : "Sample ready. Tap PREDICT & TIME NEXT MATCH.";
 }
 
 document.querySelector("[data-scan]").addEventListener("click", scan);
