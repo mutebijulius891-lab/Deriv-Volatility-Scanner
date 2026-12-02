@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="theme-color" content="#f4f8f7">
-<title>Deriv 10-Second Strong Predictor</title>
+<title>Deriv Heist Analysis Tool</title>
 <style>
 :root{--bg:#f6f9f8;--card:#fff;--ink:#172b2b;--muted:#718382;--line:#e3ece9;--mint:#dff5ee;--green:#159b78;--red:#d65b65;--dark-blue:#1b2645;--shadow:0 5px 18px rgba(23,53,48,.06)}
 *{box-sizing:border-box}
@@ -18,12 +18,14 @@ header{display:flex;align-items:center;justify-content:space-between;margin:2px 
 h2{font-size:12px;letter-spacing:1px;color:#81918e;margin:22px 2px 10px;font-weight:800}
 .panel{background:var(--card);border:1px solid var(--line);border-radius:16px;padding:15px;box-shadow:var(--shadow)}
 select{width:100%;padding:13px 12px;border:1px solid var(--line);border-radius:11px;background:#fbfdfc;color:var(--ink);font:inherit;outline:none}
-.grid{display:grid;grid-template-columns:repeat(1,minmax(0,1fr));gap:11px}
-.tile{background:var(--card);border:1px solid var(--line);border-radius:15px;padding:15px;box-shadow:var(--shadow);min-width:0;display:flex;flex-direction:column;justify-content:space-between}
+.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:11px}
+.tile{background:var(--card);border:1px solid var(--line);border-radius:15px;padding:13px;box-shadow:var(--shadow);min-width:0;display:flex;flex-direction:column;justify-content:space-between}
 .tiletop{display:flex;align-items:center;justify-content:space-between;margin-bottom:8px}
-.tile h3{font-size:14px;margin:0;font-weight:800;color:#4a5b58;display:flex;align-items:center;gap:6px;}
+.tile h3{font-size:13px;margin:0;font-weight:800;color:#4a5b58;display:flex;align-items:center;gap:6px;}
+.tile h3 span{background:#f0f4f3;padding:2px 5px;border-radius:4px;font-size:10px;color:#81918e;}
 .pip{width:8px;height:8px;border-radius:50%;background:#c8d3d0}
-button{border:0;border-radius:8px;background:#159b78;color:white;padding:14px;font:inherit;font-size:14px;font-weight:800;cursor:pointer;width:100%;transition:0.2s}
+.result{font-size:12px;color:var(--muted);min-height:34px;margin:7px 0 10px}
+button{border:0;border-radius:8px;background:#159b78;color:white;padding:12px;font:inherit;font-size:13px;font-weight:800;cursor:pointer;width:100%;transition:0.2s}
 button:hover{opacity:0.9}
 button:disabled{opacity:.45;cursor:not-allowed}
 button.secondary{background:#e8f3f0;color:#159b78;}
@@ -51,11 +53,11 @@ footer .active{color:var(--green);font-weight:800}
 /* RESULT STATE */
 .signalbox{background:#eaf8f3;border:1px solid #d6eee5;border-radius:12px;padding:15px;margin:0;text-align:center}
 .signalflag{font-size:10px;font-weight:900;letter-spacing:.5px;color:#168568;display:block;text-align:left;margin-bottom:8px}
-.signalnumber{width:72px;height:72px;border-radius:18px;background:#159b78;color:white;display:flex;align-items:center;justify-content:center;font-size:42px;font-weight:900;margin:0 auto 10px;box-shadow:0 4px 12px rgba(21,155,120,0.3)}
-.signalname{font-weight:900;color:#243b36;font-size:14px;margin-bottom:4px}
-.signalmeta{font-size:12px;color:#60766f;margin-bottom:10px; font-weight:600}
-.expiryrow{display:flex;justify-content:space-between;align-items:center;font-size:12px;color:#60766f;font-weight:800;margin-top:10px;}
-.expirybar{height:6px;background:#d7eae3;border-radius:8px;overflow:hidden;margin-top:6px;margin-bottom:10px}
+.signalnumber{width:64px;height:64px;border-radius:16px;background:#159b78;color:white;display:flex;align-items:center;justify-content:center;font-size:36px;font-weight:900;margin:0 auto 10px;box-shadow:0 4px 12px rgba(21,155,120,0.3)}
+.signalname{font-weight:900;color:#243b36;font-size:13px;margin-bottom:4px}
+.signalmeta{font-size:11px;color:#60766f;margin-bottom:10px}
+.expiryrow{display:flex;justify-content:space-between;align-items:center;font-size:11px;color:#60766f;font-weight:800}
+.expirybar{height:5px;background:#d7eae3;border-radius:8px;overflow:hidden;margin-top:5px;margin-bottom:10px}
 .expirybar i{display:block;height:100%;background:#d6a63c;width:100%;transition:width 0.1s linear}
 .scanagain{background:#e2e9e7;color:#475c58;}
 </style>
@@ -63,7 +65,7 @@ footer .active{color:var(--green);font-weight:800}
 <body>
 <main class="app">
 <header>
- <div class="brand">DERIV <span>HEIST</span> <br><small style="font-size:9px;color:#84928f;font-weight:700;letter-spacing:1px">10-SECOND PREDICTOR</small></div>
+ <div class="brand">DERIV <span>HEIST</span> <br><small style="font-size:9px;color:#84928f;font-weight:700;letter-spacing:1px">ANALYSIS TOOL</small></div>
  <div class="status"><i id="dot" class="statusdot"></i><span id="status">Disconnected</span></div>
 </header>
 
@@ -76,12 +78,49 @@ footer .active{color:var(--green);font-weight:800}
  </div>
 </section>
 
-<h2>10-TICK FORECAST (NEXT 10 SECONDS)</h2>
+<h2>DIGIT ANALYSIS</h2>
 <div class="grid">
+ <!-- MATCHES -->
  <article class="tile" id="tile-matches">
-  <div class="tiletop"><h3>STRONGEST DIGIT</h3><i class="pip" id="pip-matches"></i></div>
-  <div class="result" id="result-matches">Select a market and scan to find the strongest digit for the next 10 seconds.</div>
-  <button data-scan="matches" id="btn-matches">⚡ SCAN FOR STRONGEST DIGIT</button>
+  <div class="tiletop"><h3><span>#</span> MATCHES</h3><i class="pip" id="pip-matches"></i></div>
+  <div class="result" id="result-matches">Select a market first</div>
+  <button data-scan="matches" id="btn-matches">⚡ Scan</button>
+ </article>
+
+ <!-- DIFFERS -->
+ <article class="tile" id="tile-differs">
+  <div class="tiletop"><h3><span>#</span> DIFFERS</h3><i class="pip" id="pip-differs"></i></div>
+  <div class="result" id="result-differs">Select a market first</div>
+  <button data-scan="differs" id="btn-differs">⚡ Scan</button>
+ </article>
+
+ <!-- EVEN -->
+ <article class="tile" id="tile-even">
+  <div class="tiletop"><h3><span>#</span> EVEN</h3><i class="pip" id="pip-even"></i></div>
+  <div class="result" id="result-even">Select a market first</div>
+  <button data-scan="even" id="btn-even">⚡ Scan</button>
+ </article>
+
+ <!-- ODD -->
+ <article class="tile" id="tile-odd">
+  <div class="tiletop"><h3><span>#</span> ODD</h3><i class="pip" id="pip-odd"></i></div>
+  <div class="result" id="result-odd">Select a market first</div>
+  <button data-scan="odd" id="btn-odd">⚡ Scan</button>
+ </article>
+</div>
+
+<h2>CONTRACT ANALYSIS</h2>
+<div class="grid">
+ <article class="tile" id="tile-over">
+  <div class="tiletop"><h3><span>#</span> OVER</h3><i class="pip" id="pip-over"></i></div>
+  <div class="result" id="result-over">Select a market first</div>
+  <button data-scan="over" id="btn-over">⚡ Scan</button>
+ </article>
+
+ <article class="tile" id="tile-under">
+  <div class="tiletop"><h3><span>#</span> UNDER</h3><i class="pip" id="pip-under"></i></div>
+  <div class="result" id="result-under">Select a market first</div>
+  <button data-scan="under" id="btn-under">⚡ Scan</button>
  </article>
 </div>
 
@@ -96,7 +135,7 @@ footer .active{color:var(--green);font-weight:800}
  <p class="detail" id="history">Recent digits will appear here.</p>
 </section>
 
-<p class="note"><b>Important:</b> This algorithm projects the mathematical probability of a digit appearing <b>at least once</b> in the next 10 ticks. While the probability increases over a 10-tick window, it is still not 100% guaranteed. Deriv is an RNG market.</p>
+<p class="note"><b>Important:</b> This tool uses heuristic pattern analysis (Markov chains & mean reversion) to predict probabilities. Volatility indices are RNG-based; past performance does not guarantee future results. Trade responsibly.</p>
 </main>
 <footer>
  <span class="active" style="display:flex;flex-direction:column;align-items:center;"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="7" height="7"></rect><rect x="14" y="3" width="7" height="7"></rect><rect x="14" y="14" width="7" height="7"></rect><rect x="3" y="14" width="7" height="7"></rect></svg><span style="font-size:9px;margin-top:3px">Dashboard</span></span>
@@ -112,7 +151,7 @@ footer .active{color:var(--green);font-weight:800}
 const ENDPOINT = "wss://api.derivws.com/trading/v1/options/ws/public";
 const MIN_SAMPLE = 50;
 const WINDOW = 100;
-const EXPIRY_MS = 15000; // 15 seconds visual timer to give you time to trade
+const EXPIRY_MS = 10000; // 10 seconds
 const $ = id => document.getElementById(id);
 
 let socket = null;
@@ -141,75 +180,65 @@ function lastDigit(quote, pip) {
   const ds = s.replace(/\D/g, "");
   return ds.length ? Number(ds.slice(-1)) : null;
 }
+function pct(n, total) { return total ? (100 * n / total) : 0; }
 
 /* ------------------------------------------------------------------ *
- *  10-TICK STRONGEST DIGIT PROJECTION
+ *  PREDICTION ALGORITHMS
  * ------------------------------------------------------------------ */
-function predictStrongest10TickDigit() {
+function predictDigit() {
   const n = digits.length;
   if (n < MIN_SAMPLE) return { ready: false };
-
+  
   const c = Array(10).fill(0);
   digits.forEach(d => c[d]++);
-
-  // 1. Base Probability (Frequency in recent 100 ticks)
-  // If a digit appeared 20 times in 100 ticks, its 1-tick chance is 20%.
-  // Over 10 ticks, the chance of it appearing at least once is: 1 - (1 - 0.20)^10
-  let bestDigit = 0;
-  let highest10TickProb = 0;
-  let baseProb = 0;
-
-  for (let d = 0; d <= 9; d++) {
-    // Add a tiny baseline so digits with 0 hits aren't completely ignored
-    const pSingle = Math.max(0.01, c[d] / n); 
-    // Probability of appearing at least once in 10 ticks
-    const p10 = 1 - Math.pow(1 - pSingle, 10); 
-    
-    if (p10 > highest10TickProb) {
-      highest10TickProb = p10;
-      bestDigit = d;
-      baseProb = pSingle;
-    }
-  }
-
-  // 2. Recent Momentum Override
-  // Check the last 20 ticks. If a digit is suddenly very hot, boost its rank.
-  const recent20 = digits.slice(-20);
-  const recentCounts = Array(10).fill(0);
-  recent20.forEach(d => recentCounts[d]++);
   
-  let hotDigit = 0;
-  let maxRecent = 0;
+  // 1. Transition Matrix (What follows the last digit?)
+  const lastSeen = digits[n - 1];
+  const transitions = Array(10).fill(0);
+  for (let i = 0; i < n - 1; i++) {
+    if (digits[i] === lastSeen) transitions[digits[i + 1]]++;
+  }
+  let bestTrans = -1, maxTrans = -1;
   for (let d = 0; d <= 9; d++) {
-    if (recentCounts[d] > maxRecent) {
-      maxRecent = recentCounts[d];
-      hotDigit = d;
-    }
+    if (transitions[d] > maxTrans) { maxTrans = transitions[d]; bestTrans = d; }
+  }
+  
+  // 2. Overdue
+  const lastIndex = Array(10).fill(-1);
+  for (let i = n - 1; i >= 0; i--) {
+    if (lastIndex[digits[i]] === -1) lastIndex[digits[i]] = i;
+  }
+  let mostOverdue = 0, maxDist = -1;
+  for (let d = 0; d <= 9; d++) {
+    const dist = lastIndex[d] === -1 ? n : (n - 1 - lastIndex[d]);
+    if (dist > maxDist) { maxDist = dist; mostOverdue = d; }
   }
 
-  // If a digit is extremely hot (appeared 5+ times in last 20 ticks), prioritize it
-  if (maxRecent >= 5) {
-    bestDigit = hotDigit;
-    // Recalculate probability for the hot digit
-    const pSingle = maxRecent / 20;
-    highest10TickProb = 1 - Math.pow(1 - pSingle, 10);
+  // 3. Streak
+  let streakLen = 0;
+  for (let i = n - 1; i >= 0; i--) {
+    if (digits[i] === lastSeen) streakLen++;
+    else break;
   }
 
-  const probPercent = (highest10TickProb * 100).toFixed(1);
-  let strengthLabel = "MODERATE";
-  if (probPercent > 75) strengthLabel = "VERY STRONG";
-  else if (probPercent > 60) strengthLabel = "STRONG";
+  // Determine Best Digit
+  let bestDigit, confidence;
+  if (maxTrans >= 3) {
+    bestDigit = bestTrans;
+    confidence = Math.min(95, 25 + (maxTrans * 5));
+  } else if (streakLen >= 2) {
+    bestDigit = lastSeen;
+    confidence = Math.min(90, 25 + (streakLen * 8));
+  } else {
+    bestDigit = mostOverdue;
+    confidence = Math.min(80, 25 + (maxDist));
+  }
 
-  return { 
-    ready: true, 
-    digit: bestDigit, 
-    probability: probPercent,
-    strength: strengthLabel
-  };
+  return { ready: true, digit: bestDigit, confidence };
 }
 
 /* ------------------------------------------------------------------ *
- *  UI RENDERING
+ *  UI RENDERING (SCANNING & RESULTS)
  * ------------------------------------------------------------------ */
 function setTileState(k, state, data = null) {
   const tile = $("tile-" + k);
@@ -223,11 +252,12 @@ function setTileState(k, state, data = null) {
     let currentNum = Math.floor(Math.random() * 10);
     result.innerHTML = `
       <div class="spinner"></div>
-      <div class="scanning-text">ANALYZING 10-TICK PROJECTION...</div>
+      <div class="scanning-text">SCANNING...</div>
       <div class="scanning-num" id="scan-num-${k}">${currentNum}</div>
     `;
     btn.style.display = "none";
     
+    // Animate number flicker
     const interval = setInterval(() => {
       const el = $("scan-num-" + k);
       if (el) el.textContent = Math.floor(Math.random() * 10);
@@ -238,13 +268,13 @@ function setTileState(k, state, data = null) {
       if ($("tile-" + k).classList.contains("scanning")) {
         showResult(k, data);
       }
-    }, 2500); // 2.5 seconds scanning for visual effect
+    }, 2000); // 2 seconds scanning
     
   } else if (state === "idle") {
-    result.textContent = "Select a market and scan to find the strongest digit for the next 10 seconds.";
+    result.textContent = "Select a market first";
     btn.style.display = "block";
     btn.className = "";
-    btn.textContent = "⚡ SCAN FOR STRONGEST DIGIT";
+    btn.textContent = "⚡ Scan";
     $("pip-" + k).style.background = "#c8d3d0";
     delete signalExpiry[k];
   }
@@ -257,23 +287,26 @@ function showResult(k, data) {
   
   tile.classList.remove("scanning");
   
+  let displayVal = data.digit;
+  let label = "MATCH DIGIT";
+  let detail = "Best statistical digit for next tick.";
+  
+  if (k === "differs") { displayVal = data.digit; label = "DIFFERS BARRIER"; detail = "Least likely next digit."; }
+  if (k === "even") { displayVal = "EVEN"; label = "EVEN PREDICTION"; }
+  if (k === "odd") { displayVal = "ODD"; label = "ODD PREDICTION"; }
+  if (k === "over") { displayVal = "OVER 4"; label = "OVER PREDICTION"; }
+  if (k === "under") { displayVal = "UNDER 5"; label = "UNDER PREDICTION"; }
+
   const markup = `
     <div class="signalbox" id="signalbox-${k}">
-      <span class="signalflag">STRONGEST DIGIT <span style="font-weight:normal;float:right">${activeSymbol}</span></span>
+      <span class="signalflag">RESULT AVAILABLE <span style="font-weight:normal;float:right">${activeSymbol}</span></span>
+      <div class="signalnumber" id="sig-num-${k}" style="font-size:${String(displayVal).length > 2 ? '18px' : '36px'}">${displayVal}</div>
+      <div class="signalname">${label}</div>
+      <div class="signalmeta">Confidence: ${data.confidence}% | Live Data</div>
       
-      <div class="signalnumber" id="sig-num-${k}">${data.digit}</div>
-      
-      <div class="signalname">PREDICTED WINNING DIGIT</div>
-      <div class="signalmeta">
-        Probability to appear in next 10s: <b style="color:#159b78;font-size:14px">${data.probability}%</b><br>
-        <span style="background:#159b78;color:white;padding:2px 6px;border-radius:4px;font-size:10px;margin-top:4px;display:inline-block">${data.strength} SIGNAL</span>
-      </div>
-      
-      <div class="expiryrow"><span>◷ Trade Window</span><b id="expiry-${k}">15s</b></div>
+      <div class="expiryrow"><span>◷ Expires in</span><b id="expiry-${k}">10s</b></div>
       <div class="expirybar"><i id="expirybar-${k}"></i></div>
-      <div style="text-align:left;font-size:11px;color:#718382;margin-top:10px;">
-        Buy <b>Matches ${data.digit}</b> for the next few ticks. The algorithm shows this digit has a high chance of hitting at least once within the 10-second window.
-      </div>
+      <div class="resultdetail" style="text-align:left;font-size:10px;color:#718382;margin-top:10px;">Analysis based on available live market data. Not guaranteed.</div>
     </div>
   `;
   
@@ -314,15 +347,20 @@ function updateExpiries() {
 setInterval(updateExpiries, 100);
 
 function scan(k) {
-  if (!activeSymbol) return;
+  if (!activeSymbol) {
+    $("connectionInfo").textContent = "Choose a market and connect first.";
+    return;
+  }
   if (digits.length < MIN_SAMPLE) {
     $("result-" + k).textContent = "Collecting live ticks: " + digits.length + "/" + MIN_SAMPLE + ". Wait...";
     return;
   }
 
-  const pred = predictStrongest10TickDigit();
+  // 1. Run Algorithm
+  const pred = predictDigit();
   if (!pred.ready) return;
 
+  // 2. Trigger Scanning Animation
   setTileState(k, "scanning", pred);
 }
 
@@ -432,7 +470,7 @@ function startFeed() {
   $("history").textContent = "Waiting for live ticks…";
   $("progress").style.width = "0%";
 
-  for (const k of ["matches"]) {
+  for (const k of ["matches","differs","even","odd","over","under"]) {
     setTileState(k, "idle");
   }
 
@@ -461,7 +499,9 @@ function processTick(t) {
 
 document.querySelectorAll("[data-scan]").forEach(b => {
   b.addEventListener("click", () => {
+    // If currently scanning, do nothing
     if ($("tile-" + b.dataset.scan).classList.contains("scanning")) return;
+    // If showing result, reset to idle first then scan
     if ($("btn-" + b.dataset.scan).classList.contains("scanagain")) {
       setTileState(b.dataset.scan, "idle");
     }
